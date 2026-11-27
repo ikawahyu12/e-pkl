@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
+
 class PresensiController extends Controller
 {
     private const SESSION_NAME = 'Reguler';

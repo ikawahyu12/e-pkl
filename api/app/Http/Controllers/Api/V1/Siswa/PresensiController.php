@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Siswa;
 use App\Http\Controllers\Controller;
 use App\Models\PenempatanPkl;
 use App\Models\Presensi;
+use App\Services\FirebaseNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -105,6 +106,7 @@ class PresensiController extends Controller
         $time = $now->format('H:i:s');
         $startColumn = $data['type'] === 'datang' ? 'jam_masuk_mulai' : 'jam_pulang_mulai';
         $endColumn = $data['type'] === 'datang' ? 'jam_masuk_selesai' : 'jam_pulang_selesai';
+
         if ($time < $session->{$startColumn} || $time > $session->{$endColumn}) {
             return response()->json([
                 'success' => false,
@@ -123,6 +125,7 @@ class PresensiController extends Controller
             (float) $instansi->latitude,
             (float) $instansi->longitude,
         );
+
         $radius = (int) $instansi->radius_geofence_meter;
 
         if ($distance > $radius) {
@@ -168,10 +171,13 @@ class PresensiController extends Controller
                 $attendance->latitude_masuk = $data['latitude'];
                 $attendance->longitude_masuk = $data['longitude'];
                 $attendance->jarak_masuk_meter = round($distance, 2);
+
                 $toleransi = $session->batas_toleransi ?: $session->jam_masuk_selesai;
+
                 $attendance->status_masuk = $now->format('H:i:s') > $toleransi
                     ? 'terlambat'
                     : 'tepat_waktu';
+
                 $attendance->status_harian = 'hadir';
             } else {
                 $attendance->waktu_pulang = $now;
@@ -196,6 +202,20 @@ class PresensiController extends Controller
             ], 422);
         }
 
+        // Kirim notifikasi kepada Guru pembimbing setelah presensi berhasil.
+        if ($penempatan->guru?->user_id) {
+            $namaSiswa = $request->user()->siswa?->nama_lengkap ?? 'Siswa';
+            $jenisPresensi = $data['type'];
+
+            app(FirebaseNotificationService::class)->sendToUser(
+                (int) $penempatan->guru->user_id,
+                'Presensi Siswa',
+                "{$namaSiswa} telah melakukan presensi {$jenisPresensi}.",
+                'presensi_'.$jenisPresensi,
+                '/guru/siswa-bimbingan'
+            );
+        }
+
         return response()->json([
             'success' => true,
             'message' => 'Presensi '.$data['type'].' berhasil disimpan.',
@@ -210,6 +230,7 @@ class PresensiController extends Controller
     private function activePlacement(Request $request, string $today): ?PenempatanPkl
     {
         $siswa = $request->user()->siswa;
+
         if (! $siswa) {
             return null;
         }
@@ -283,6 +304,7 @@ class PresensiController extends Controller
         $a = sin($deltaLatitude / 2) ** 2
             + cos(deg2rad($lat1)) * cos(deg2rad($lat2))
             * sin($deltaLongitude / 2) ** 2;
+
         $a = max(0, min(1, $a));
 
         return $earthRadiusMeters * 2 * atan2(sqrt($a), sqrt(1 - $a));

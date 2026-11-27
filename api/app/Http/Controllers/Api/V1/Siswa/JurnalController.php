@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api\V1\Siswa;
 
 use App\Http\Controllers\Controller;
 use App\Models\PenempatanPkl;
+use App\Services\FirebaseNotificationService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -31,6 +33,7 @@ class JurnalController extends Controller
             $data['tanggal'],
             (string) config('app.timezone')
         );
+
         if ($journalDate->gt(CarbonImmutable::today((string) config('app.timezone')))) {
             throw ValidationException::withMessages([
                 'tanggal' => 'Tanggal jurnal tidak boleh melewati hari ini.',
@@ -38,6 +41,7 @@ class JurnalController extends Controller
         }
 
         $siswa = $request->user()->siswa;
+
         if (! $siswa) {
             return response()->json([
                 'success' => false,
@@ -61,6 +65,7 @@ class JurnalController extends Controller
         }
 
         $foto = $request->file('foto');
+
         try {
             $fotoPath = $foto?->store('jurnal', 'local');
         } catch (UnableToWriteFile) {
@@ -80,6 +85,7 @@ class JurnalController extends Controller
         try {
             $jurnalId = DB::transaction(function () use ($data, $penempatan, $foto, $fotoPath): int {
                 $now = now();
+
                 $id = DB::table('jurnal')->insertGetId([
                     'penempatan_id' => $penempatan->id,
                     'tanggal' => $data['tanggal'],
@@ -111,6 +117,29 @@ class JurnalController extends Controller
             }
 
             throw $exception;
+        }
+
+        Log::info('JURNAL NOTIFIKASI CHECK', [
+            'jurnal_id' => $jurnalId,
+            'penempatan_id' => $penempatan->id,
+            'guru_user_id' => $penempatan->guru?->user_id,
+        ]);
+
+        // Kirim notifikasi kepada Guru pembimbing setelah jurnal berhasil disimpan.
+        if ($penempatan->guru?->user_id) {
+            $namaSiswa = $siswa->nama_lengkap ?? 'Siswa';
+
+            try {
+                app(FirebaseNotificationService::class)->sendToUser(
+                    (int) $penempatan->guru->user_id,
+                    'Jurnal Baru dari Siswa',
+                    "{$namaSiswa} telah mengirim jurnal: {$data['judul']}.",
+                    'jurnal_baru',
+                    '/guru/siswa-bimbingan'
+                );
+            } catch (Throwable $exception) {
+                report($exception);
+            }
         }
 
         return response()->json([

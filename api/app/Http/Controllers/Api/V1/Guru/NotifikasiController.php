@@ -13,12 +13,12 @@ class NotifikasiController extends Controller
     // GET /api/v1/notifikasi
     public function index(Request $request)
     {
-        // Hanya ambil notifikasi milik user yang sedang login
         $data = Notifikasi::where('user_id', $request->user()->id)
             ->orderByDesc('created_at')
             ->paginate(100);
 
-        return NotifikasiResource::collection($data);
+        return NotifikasiResource::collection($data)
+            ->additional(['success' => true]);
     }
 
     // GET /api/v1/notifikasi/jumlah-belum-dibaca
@@ -28,7 +28,10 @@ class NotifikasiController extends Controller
             ->belumDibaca()
             ->count();
 
-        return response()->json(['data' => ['jumlah' => $jumlah]]);
+        return response()->json([
+            'success' => true,
+            'data' => ['jumlah' => $jumlah],
+        ]);
     }
 
     // PATCH /api/v1/notifikasi/{id}/dibaca
@@ -36,16 +39,21 @@ class NotifikasiController extends Controller
     {
         $notif = Notifikasi::findOrFail($id);
 
-        // Cek keamanan: pastikan ini notif miliknya
         if ($notif->user_id !== $request->user()->id) {
-            return response()->json(['message' => 'Forbidden'], 403);
+            return response()->json([
+                'success' => false,
+                'message' => 'Forbidden',
+            ], 403);
         }
 
         if ($notif->dibaca_at === null) {
             $notif->update(['dibaca_at' => now()]);
         }
 
-        return response()->json(['message' => 'Berhasil ditandai dibaca']);
+        return response()->json([
+            'success' => true,
+            'message' => 'Berhasil ditandai dibaca',
+        ]);
     }
 
     // PATCH /api/v1/notifikasi/dibaca-semua
@@ -55,6 +63,9 @@ class NotifikasiController extends Controller
             ->belumDibaca()
             ->update(['dibaca_at' => now()]);
 
-        return response()->json(['message' => 'Semua berhasil ditandai dibaca']);
+        return response()->json([
+            'success' => true,
+            'message' => 'Semua berhasil ditandai dibaca',
+        ]);
     }
 }
