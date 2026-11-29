@@ -1923,6 +1923,18 @@ switch ($routePage) {
         require $adminRoot . '/app/Views/admin/guru/index.php';
         break;
 
+    case 'create-data-guru':
+        require $adminRoot . '/app/Views/admin/guru/create.php';
+        break;
+
+    case 'edit-data-guru':
+    require $adminRoot . '/app/Views/admin/guru/edit.php';
+    break;
+
+    case 'detail-data-guru':
+    require $adminRoot . '/app/Views/admin/guru/detail.php';
+    break;
+
     case 'data-siswa':
         require $adminRoot . '/app/Views/admin/siswa/index.php';
         break;
