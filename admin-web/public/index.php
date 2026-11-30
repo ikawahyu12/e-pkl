@@ -882,7 +882,7 @@ if (
         : [];
     $formInput = [];
 
-    foreach (['nama', 'nama_tampilan', 'username', 'email', 'kelas_id', 'status', 'alasan_kode', 'alasan_detail'] as $field) {
+    foreach (['nama', 'nama_tampilan', 'username', 'email', 'email_akun', 'kelas_id', 'status', 'alasan_kode', 'alasan_detail'] as $field) {
         if (isset($_POST[$field]) && is_string($_POST[$field])) {
             $formInput[$field] = $_POST[$field];
         }
@@ -924,14 +924,14 @@ if (
 
             $result = $api->updateAdminUser($token, $userId, $payload);
         } elseif ($accountType === 'student' && $operation === 'create') {
-            $payload = array_intersect_key($_POST, array_flip(['nama', 'username', 'password', 'kelas_id', 'status']));
+            $payload = array_intersect_key($_POST, array_flip(['nama', 'username', 'email', 'password', 'kelas_id', 'status']));
             $result = $api->createAdminStudent($token, $payload);
         } elseif ($accountType === 'student' && $operation === 'update') {
             if ($userId === false) {
                 throw new InvalidArgumentException('ID siswa tidak valid.');
             }
 
-            $payload = array_intersect_key($_POST, array_flip(['nama', 'username', 'kelas_id']));
+            $payload = array_intersect_key($_POST, array_flip(['nama', 'username', 'email_akun', 'kelas_id']));
             if (isset($_POST['password']) && is_string($_POST['password']) && $_POST['password'] !== '') {
                 $payload['password'] = $_POST['password'];
             }
@@ -958,14 +958,14 @@ if (
                 );
             }
         } elseif ($accountType === 'teacher' && $operation === 'create') {
-            $payload = array_intersect_key($_POST, array_flip(['nama', 'username', 'password', 'status']));
+            $payload = array_intersect_key($_POST, array_flip(['nama', 'username', 'email', 'password', 'status']));
             $result = $api->createAdminTeacher($token, $payload);
         } elseif ($accountType === 'teacher' && $operation === 'update') {
             if ($userId === false) {
                 throw new InvalidArgumentException('ID guru tidak valid.');
             }
 
-            $payload = array_intersect_key($_POST, array_flip(['nama', 'username', 'status']));
+            $payload = array_intersect_key($_POST, array_flip(['nama', 'username', 'email_akun', 'status']));
             if (isset($_POST['password']) && is_string($_POST['password']) && $_POST['password'] !== '') {
                 $payload['password'] = $_POST['password'];
             }
@@ -1923,6 +1923,18 @@ switch ($routePage) {
         require $adminRoot . '/app/Views/admin/guru/index.php';
         break;
 
+    case 'create-data-guru':
+        require $adminRoot . '/app/Views/admin/guru/create.php';
+        break;
+
+    case 'edit-data-guru':
+    require $adminRoot . '/app/Views/admin/guru/edit.php';
+    break;
+
+    case 'detail-data-guru':
+    require $adminRoot . '/app/Views/admin/guru/detail.php';
+    break;
+
     case 'data-siswa':
         require $adminRoot . '/app/Views/admin/siswa/index.php';
         break;
@@ -1950,7 +1962,15 @@ switch ($routePage) {
     case 'dashboard':
         require_once $adminRoot . '/app/Models/GeofenceData.php';
         require_once $adminRoot . '/app/Controllers/DashboardController.php';
-        (new App\Controllers\DashboardController())->index($routerUrl . '?page=dashboard-instansi');
+        (new App\Controllers\DashboardController())->index(
+            $routerUrl . '?page=dashboard-instansi',
+            $routerUrl . '?page=dashboard-monitoring-data'
+        );
+        break;
+
+    case 'dashboard-monitoring-data':
+        require_once $adminRoot . '/app/Controllers/DashboardController.php';
+        (new App\Controllers\DashboardController())->monitoringData();
         break;
 
     case 'dashboard-instansi':

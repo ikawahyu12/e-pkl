@@ -10,11 +10,13 @@ use App\Http\Controllers\AdminUserController;
 use App\Http\Controllers\Api\V1\Admin\GuruController as AdminGuruController;
 use App\Http\Controllers\Api\V1\Admin\LaporanController;
 use App\Http\Controllers\Api\V1\Guru\DeviceTokenController;
+use App\Http\Controllers\Api\V1\Admin\DashboardMonitoringController;
 
 use App\Http\Controllers\Api\V1\Guru\AgendaController;
 use App\Http\Controllers\Api\V1\Guru\EmailChangeController;
 use App\Http\Controllers\Api\V1\Guru\InstansiController as GuruInstansiController;
 use App\Http\Controllers\Api\V1\Guru\PresensiController as GuruPresensiController;
+use App\Http\Controllers\Api\V1\Guru\IzinController as GuruIzinController;
 use App\Http\Controllers\Api\V1\Guru\JurnalController as GuruJurnalController;
 use App\Http\Controllers\Api\V1\Guru\ProfilController as GuruProfilController;
 use App\Http\Controllers\Api\V1\Guru\SiswaBimbinganController;
@@ -31,7 +33,6 @@ use App\Http\Controllers\Api\V1\Siswa\RiwayatController;
 use App\Http\Controllers\GuruAuthController;
 use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\PasswordResetController;
-use App\Http\Controllers\SelfRegistrationController;
 use App\Http\Controllers\SiswaAuthController;
 
 use App\Http\Middleware\EnsureAdminRole;
@@ -103,29 +104,6 @@ Route::prefix('v1/{role}/auth')
             [PasswordResetController::class, 'reset']
         )->middleware('throttle:10,1');
     });
-
-
-// ======================================================
-// REGISTRASI DAN VERIFIKASI
-// ======================================================
-
-Route::prefix('v1/{role}/auth')->group(function (): void {
-
-    Route::post(
-        '/register',
-        [SelfRegistrationController::class, 'register']
-    )->middleware('throttle:self-registration-register');
-
-    Route::post(
-        '/resend-verification',
-        [SelfRegistrationController::class, 'resend']
-    )->middleware('throttle:self-registration-resend');
-
-    Route::post(
-        '/verify-email',
-        [SelfRegistrationController::class, 'verify']
-    )->middleware('throttle:self-registration-verify');
-});
 
 
 // ======================================================
@@ -224,6 +202,18 @@ Route::prefix('v1/guru')->middleware([
         [SiswaBimbinganController::class, 'show']
     )->whereNumber('id');
 
+    // ----------------------------------------------
+    // IZIN SISWA
+    // ----------------------------------------------
+
+    Route::get('/izin', [GuruIzinController::class, 'index']);
+
+    Route::get(
+        '/izin/{izin}/lampiran/{lampiran}',
+        [GuruIzinController::class, 'showAttachment']
+    )->whereNumber('izin')
+        ->whereNumber('lampiran');
+
 
     // ----------------------------------------------
     // PENILAIAN SISWA
@@ -247,7 +237,7 @@ Route::prefix('v1/guru')->middleware([
     // ----------------------------------------------
     // DEVICE TOKEN FCM
     // ----------------------------------------------
-    
+
     Route::post(
         '/device-token',
         [DeviceTokenController::class, 'store']
@@ -595,6 +585,16 @@ Route::prefix('v1/admin/laporan')->middleware([
         '/arsip/{id}/unduh',
         [LaporanController::class, 'unduh']
     )->whereNumber('id');
+});
+
+Route::prefix('v1/admin')->middleware([
+    EnsureSanctumTokenStorage::class,
+    'auth:sanctum',
+    EnsureAdminRole::class,
+    EnsurePasswordChanged::class,
+    'throttle:60,1',
+])->group(function (): void {
+    Route::get('/dashboard-monitoring', [DashboardMonitoringController::class, 'index']);
 });
 
 
