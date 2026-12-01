@@ -7,19 +7,21 @@ use Illuminate\Support\Facades\DB;
 /**
  * Rekapitulasi presensi dan jurnal PKL untuk halaman Laporan Admin.
  *
- * Seluruh angka dihitung di database (agregasi SQL satu kali jalan per laporan),
- * bukan di PHP per siswa, sehingga tidak ada N+1 query. Penempatan berstatus
- * "dibatalkan" tidak ikut dihitung.
+ * Ketentuan:
+ * - Beberapa sesi pada tanggal yang sama dihitung satu hari.
+ * - Izin dan sakit dihitung berdasarkan jadwal presensi.
+ * - Pengajuan izin dan sakit hanya dihitung jika disetujui.
+ * - Kehadiran memiliki prioritas jika terjadi benturan dengan izin/sakit.
+ * - Hari terjadwal yang sudah lewat tanpa catatan dihitung alpha.
+ * - Tanggal mendatang tidak dihitung.
+ * - Penempatan dibatalkan tidak ikut dihitung.
  */
 class LaporanService
 {
-    /** Batas pengaman jumlah baris satu laporan. */
     public const BATAS_BARIS = 5000;
 
     /**
-     * Pilihan filter: seluruh periode PKL dan jurusan.
-     *
-     * @return array{periode: array<int, array<string, mixed>>, jurusan: array<int, array<string, mixed>>, periode_default_id: int|null}
+     * Mengambil pilihan filter periode dan jurusan.
      */
     public function filter(): array
     {
@@ -44,10 +46,10 @@ class LaporanService
                 'nama' => $row->nama,
             ],
             DB::select(
-                'SELECT kode, nama
+                "SELECT kode, nama
                  FROM jurusan
-                 WHERE kode IS NOT NULL AND kode <> \'\'
-                 ORDER BY kode ASC'
+                 WHERE kode IS NOT NULL AND kode <> ''
+                 ORDER BY kode ASC"
             )
         );
 
@@ -59,10 +61,7 @@ class LaporanService
     }
 
     /**
-     * Periode yang dipakai bila filter tidak diisi: periode yang sedang berjalan,
-     * kalau tidak ada maka periode terbaru.
-     *
-     * @param  array<int, array<string, mixed>>|null  $periode
+     * Menentukan periode default.
      */
     public function periodeDefaultId(?array $periode = null): ?int
     {
@@ -78,7 +77,7 @@ class LaporanService
     }
 
     /**
-     * @return array<string, mixed>|null
+     * Mengambil detail periode.
      */
     public function periode(?int $periodeId): ?array
     {
@@ -105,7 +104,7 @@ class LaporanService
     }
 
     /**
-     * @return array<string, mixed>|null
+     * Mengambil detail jurusan.
      */
     public function jurusan(?string $kode): ?array
     {
@@ -114,20 +113,24 @@ class LaporanService
         }
 
         $row = DB::selectOne(
-            'SELECT kode, nama FROM jurusan WHERE kode = ?',
+            'SELECT kode, nama
+             FROM jurusan
+             WHERE kode = ?',
             [strtoupper($kode)]
         );
 
-        return $row ? ['kode' => strtoupper((string) $row->kode), 'nama' => $row->nama] : null;
+        return $row ? [
+            'kode' => strtoupper((string) $row->kode),
+            'nama' => $row->nama,
+        ] : null;
     }
 
     /**
      * Rekap presensi per siswa.
      *
-     * Persentase kehadiran = hari hadir / seluruh hari presensi yang tercatat
-     * (hadir + izin + sakit + alpha + belum lengkap).
-     *
-     * @return array<string, mixed>
+     * Perhitungan dilakukan berdasarkan tanggal unik yang memiliki sesi
+     * presensi, sehingga beberapa shift pada tanggal yang sama tidak
+     * menggandakan jumlah hari.
      */
     public function presensi(?int $periodeId, ?string $jurusan): array
     {
@@ -138,24 +141,173 @@ class LaporanService
             return $this->kosong('presensi', null, $jurusanData);
         }
 
+        $joinDetail = "
+            LEFT JOIN (
+                SELECT
+                    jadwal.penempatan_id,
+
+                    SUM(
+                        CASE
+                            WHEN COALESCE(harian.ada_hadir, 0) = 1
+                            THEN 1 ELSE 0
+                        END
+                    ) AS hadir,
+
+                    SUM(
+                        CASE
+                            WHEN COALESCE(harian.ada_hadir, 0) = 0
+                             AND (
+                                COALESCE(harian.ada_izin, 0) = 1
+                                OR EXISTS (
+                                    SELECT 1
+                                    FROM pengajuan_izin pi
+                                    WHERE pi.penempatan_id = jadwal.penempatan_id
+                                      AND pi.jenis = 'izin'
+                                      AND pi.status = 'disetujui'
+                                      AND jadwal.tanggal BETWEEN
+                                          pi.tanggal_mulai AND pi.tanggal_selesai
+                                )
+                             )
+                            THEN 1 ELSE 0
+                        END
+                    ) AS izin,
+
+                    SUM(
+                        CASE
+                            WHEN COALESCE(harian.ada_hadir, 0) = 0
+                             AND COALESCE(harian.ada_izin, 0) = 0
+                             AND (
+                                COALESCE(harian.ada_sakit, 0) = 1
+                                OR EXISTS (
+                                    SELECT 1
+                                    FROM pengajuan_izin pi
+                                    WHERE pi.penempatan_id = jadwal.penempatan_id
+                                      AND pi.jenis = 'sakit'
+                                      AND pi.status = 'disetujui'
+                                      AND jadwal.tanggal BETWEEN
+                                          pi.tanggal_mulai AND pi.tanggal_selesai
+                                )
+                             )
+                            THEN 1 ELSE 0
+                        END
+                    ) AS sakit,
+
+                    SUM(
+                        CASE
+                            WHEN COALESCE(harian.ada_hadir, 0) = 0
+                             AND COALESCE(harian.ada_izin, 0) = 0
+                             AND COALESCE(harian.ada_sakit, 0) = 0
+                             AND COALESCE(harian.ada_belum_lengkap, 0) = 0
+                             AND (
+                                COALESCE(harian.ada_alpha, 0) = 1
+                                OR harian.penempatan_id IS NULL
+                             )
+                             AND NOT EXISTS (
+                                SELECT 1
+                                FROM pengajuan_izin pi
+                                WHERE pi.penempatan_id = jadwal.penempatan_id
+                                  AND pi.status = 'disetujui'
+                                  AND jadwal.tanggal BETWEEN
+                                      pi.tanggal_mulai AND pi.tanggal_selesai
+                             )
+                            THEN 1 ELSE 0
+                        END
+                    ) AS alpha,
+
+                    SUM(
+                        CASE
+                            WHEN COALESCE(harian.ada_hadir, 0) = 0
+                             AND COALESCE(harian.ada_izin, 0) = 0
+                             AND COALESCE(harian.ada_sakit, 0) = 0
+                             AND COALESCE(harian.ada_alpha, 0) = 0
+                             AND COALESCE(harian.ada_belum_lengkap, 0) = 1
+                            THEN 1 ELSE 0
+                        END
+                    ) AS belum_lengkap,
+
+                    MAX(harian.presensi_terakhir) AS presensi_terakhir
+
+                FROM (
+                    SELECT DISTINCT
+                        pp2.id AS penempatan_id,
+                        sp.tanggal
+                    FROM penempatan_pkl pp2
+                    INNER JOIN sesi_presensi sp
+                        ON sp.tanggal BETWEEN ? AND ?
+                    INNER JOIN pengaturan_presensi peng
+                        ON peng.id = sp.pengaturan_id
+                       AND peng.instansi_id = pp2.instansi_id
+                    LEFT JOIN sesi_presensi_penempatan spp
+                        ON spp.sesi_id = sp.id
+                       AND spp.penempatan_id = pp2.id
+                    WHERE pp2.status <> 'dibatalkan'
+                      AND (
+                          spp.penempatan_id IS NOT NULL
+                          OR NOT EXISTS (
+                              SELECT 1
+                              FROM sesi_presensi_penempatan spp2
+                              WHERE spp2.sesi_id = sp.id
+                          )
+                      )
+                ) jadwal
+
+                LEFT JOIN (
+                    SELECT
+                        p.penempatan_id,
+                        p.tanggal,
+                        MAX(p.status_harian = 'hadir') AS ada_hadir,
+                        MAX(p.status_harian = 'izin') AS ada_izin,
+                        MAX(p.status_harian = 'sakit') AS ada_sakit,
+                        MAX(p.status_harian = 'alpha') AS ada_alpha,
+                        MAX(p.status_harian = 'belum_lengkap') AS ada_belum_lengkap,
+                        MAX(p.tanggal) AS presensi_terakhir
+                    FROM presensi p
+                    GROUP BY p.penempatan_id, p.tanggal
+                ) harian
+                    ON harian.penempatan_id = jadwal.penempatan_id
+                   AND harian.tanggal = jadwal.tanggal
+
+                WHERE jadwal.tanggal <= CURDATE()
+
+                GROUP BY jadwal.penempatan_id
+            ) p ON p.penempatan_id = pp.id
+        ";
+
+        $joinBindings = [
+            $periode['tanggal_mulai'],
+            $periode['tanggal_selesai'],
+        ];
+
         [$sql, $bindings] = $this->kerangka(
-            "COALESCE(SUM(CASE WHEN p.status_harian = 'hadir' THEN 1 ELSE 0 END), 0) AS hadir,
-             COALESCE(SUM(CASE WHEN p.status_harian = 'izin' THEN 1 ELSE 0 END), 0) AS izin,
-             COALESCE(SUM(CASE WHEN p.status_harian = 'sakit' THEN 1 ELSE 0 END), 0) AS sakit,
-             COALESCE(SUM(CASE WHEN p.status_harian = 'alpha' THEN 1 ELSE 0 END), 0) AS alpha,
-             COALESCE(SUM(CASE WHEN p.status_harian = 'belum_lengkap' THEN 1 ELSE 0 END), 0) AS belum_lengkap,
-             MAX(p.tanggal) AS presensi_terakhir",
-            'LEFT JOIN presensi p ON p.penempatan_id = pp.id',
+            "
+                COALESCE(SUM(p.hadir), 0) AS hadir,
+                COALESCE(SUM(p.izin), 0) AS izin,
+                COALESCE(SUM(p.sakit), 0) AS sakit,
+                COALESCE(SUM(p.alpha), 0) AS alpha,
+                COALESCE(SUM(p.belum_lengkap), 0) AS belum_lengkap,
+                MAX(p.presensi_terakhir) AS presensi_terakhir
+            ",
+            $joinDetail,
             $periode['id'],
             $jurusanData['kode'] ?? null,
+            $joinBindings
         );
 
         $hasil = DB::select($sql, $bindings);
+
         $terpotong = count($hasil) > self::BATAS_BARIS;
         $hasil = array_slice($hasil, 0, self::BATAS_BARIS);
 
         $rows = [];
-        $total = ['hadir' => 0, 'izin' => 0, 'sakit' => 0, 'alpha' => 0, 'belum_lengkap' => 0];
+
+        $total = [
+            'hadir' => 0,
+            'izin' => 0,
+            'sakit' => 0,
+            'alpha' => 0,
+            'belum_lengkap' => 0,
+        ];
+
         $terakhir = null;
 
         foreach ($hasil as $row) {
@@ -164,6 +316,7 @@ class LaporanService
             $sakit = (int) $row->sakit;
             $alpha = (int) $row->alpha;
             $belum = (int) $row->belum_lengkap;
+
             $hari = $hadir + $izin + $sakit + $alpha + $belum;
 
             $total['hadir'] += $hadir;
@@ -172,7 +325,13 @@ class LaporanService
             $total['alpha'] += $alpha;
             $total['belum_lengkap'] += $belum;
 
-            if ($row->presensi_terakhir !== null && ($terakhir === null || $row->presensi_terakhir > $terakhir)) {
+            if (
+                $row->presensi_terakhir !== null
+                && (
+                    $terakhir === null
+                    || $row->presensi_terakhir > $terakhir
+                )
+            ) {
                 $terakhir = $row->presensi_terakhir;
             }
 
@@ -186,7 +345,9 @@ class LaporanService
                 'sakit' => $sakit,
                 'alpha' => $alpha,
                 'belum_lengkap' => $belum,
-                'persentase' => $hari > 0 ? round($hadir / $hari * 100, 1) : null,
+                'persentase' => $hari > 0
+                    ? round($hadir / $hari * 100, 1)
+                    : null,
             ];
         }
 
@@ -203,7 +364,9 @@ class LaporanService
                 'sakit' => $total['sakit'],
                 'alpha' => $total['alpha'],
                 'belum_lengkap' => $total['belum_lengkap'],
-                'persentase_kehadiran' => $hariTotal > 0 ? round($total['hadir'] / $hariTotal * 100, 1) : null,
+                'persentase_kehadiran' => $hariTotal > 0
+                    ? round($total['hadir'] / $hariTotal * 100, 1)
+                    : null,
                 'presensi_terakhir' => $terakhir,
             ],
             'rows' => $rows,
@@ -213,10 +376,6 @@ class LaporanService
 
     /**
      * Rekap jurnal kegiatan per siswa.
-     *
-     * "Perlu review" = jurnal berstatus menunggu; jurnal revisi dihitung terpisah.
-     *
-     * @return array<string, mixed>
      */
     public function jurnal(?int $periodeId, ?string $jurusan): array
     {
@@ -228,21 +387,39 @@ class LaporanService
         }
 
         [$sql, $bindings] = $this->kerangka(
-            "COUNT(jr.id) AS masuk,
-             COALESCE(SUM(CASE WHEN jr.status = 'disetujui' THEN 1 ELSE 0 END), 0) AS terverifikasi,
-             COALESCE(SUM(CASE WHEN jr.status = 'menunggu' THEN 1 ELSE 0 END), 0) AS menunggu,
-             COALESCE(SUM(CASE WHEN jr.status = 'revisi' THEN 1 ELSE 0 END), 0) AS revisi",
+            "
+                COUNT(jr.id) AS masuk,
+                COALESCE(
+                    SUM(CASE WHEN jr.status = 'disetujui' THEN 1 ELSE 0 END),
+                    0
+                ) AS terverifikasi,
+                COALESCE(
+                    SUM(CASE WHEN jr.status = 'menunggu' THEN 1 ELSE 0 END),
+                    0
+                ) AS menunggu,
+                COALESCE(
+                    SUM(CASE WHEN jr.status = 'revisi' THEN 1 ELSE 0 END),
+                    0
+                ) AS revisi
+            ",
             'LEFT JOIN jurnal jr ON jr.penempatan_id = pp.id',
             $periode['id'],
-            $jurusanData['kode'] ?? null,
+            $jurusanData['kode'] ?? null
         );
 
         $hasil = DB::select($sql, $bindings);
+
         $terpotong = count($hasil) > self::BATAS_BARIS;
         $hasil = array_slice($hasil, 0, self::BATAS_BARIS);
 
         $rows = [];
-        $total = ['masuk' => 0, 'terverifikasi' => 0, 'menunggu' => 0, 'revisi' => 0];
+
+        $total = [
+            'masuk' => 0,
+            'terverifikasi' => 0,
+            'menunggu' => 0,
+            'revisi' => 0,
+        ];
 
         foreach ($hasil as $row) {
             $item = [
@@ -282,9 +459,7 @@ class LaporanService
     }
 
     /**
-     * Ringkasan dua jenis laporan untuk kartu di halaman Laporan.
-     *
-     * @return array{periode: array<string, mixed>|null, jurusan: array<string, mixed>|null, presensi: array<string, mixed>, jurnal: array<string, mixed>}
+     * Ringkasan laporan presensi dan jurnal.
      */
     public function ringkasan(?int $periodeId, ?string $jurusan): array
     {
@@ -300,13 +475,19 @@ class LaporanService
     }
 
     /**
-     * Kerangka query: satu baris per penempatan PKL siswa pada periode terpilih.
+     * Kerangka query satu baris per penempatan PKL.
      *
      * @return array{0: string, 1: array<int, mixed>}
      */
-    private function kerangka(string $agregat, string $joinDetail, int $periodeId, ?string $jurusanKode): array
-    {
-        $bindings = [$periodeId];
+    private function kerangka(
+        string $agregat,
+        string $joinDetail,
+        int $periodeId,
+        ?string $jurusanKode,
+        array $joinBindings = []
+    ): array {
+        $bindings = array_merge($joinBindings, [$periodeId]);
+
         $filterJurusan = '';
 
         if ($jurusanKode !== null) {
@@ -314,39 +495,62 @@ class LaporanService
             $bindings[] = $jurusanKode;
         }
 
-        $sql = "SELECT s.nis, s.nama_lengkap AS nama, k.nama AS kelas, i.nama AS instansi,
-                       {$agregat}
-                FROM penempatan_pkl pp
-                JOIN siswa s ON s.id = pp.siswa_id
-                JOIN instansi i ON i.id = pp.instansi_id
-                LEFT JOIN kelas k ON k.id = s.kelas_id
-                LEFT JOIN jurusan j ON j.id = k.jurusan_id
-                {$joinDetail}
-                WHERE pp.periode_id = ?
-                  AND pp.status <> 'dibatalkan'{$filterJurusan}
-                GROUP BY pp.id, s.id, s.nis, s.nama_lengkap, k.nama, i.nama
-                ORDER BY k.nama ASC, s.nama_lengkap ASC
-                LIMIT " . (self::BATAS_BARIS + 1);
+        $sql = "
+            SELECT
+                s.nis,
+                s.nama_lengkap AS nama,
+                k.nama AS kelas,
+                i.nama AS instansi,
+                {$agregat}
+            FROM penempatan_pkl pp
+            JOIN siswa s ON s.id = pp.siswa_id
+            JOIN instansi i ON i.id = pp.instansi_id
+            LEFT JOIN kelas k ON k.id = s.kelas_id
+            LEFT JOIN jurusan j ON j.id = k.jurusan_id
+            {$joinDetail}
+            WHERE pp.periode_id = ?
+              AND pp.status <> 'dibatalkan'
+              {$filterJurusan}
+            GROUP BY
+                pp.id,
+                s.id,
+                s.nis,
+                s.nama_lengkap,
+                k.nama,
+                i.nama
+            ORDER BY k.nama ASC, s.nama_lengkap ASC
+            LIMIT " . (self::BATAS_BARIS + 1);
 
         return [$sql, $bindings];
     }
 
     /**
-     * @param  array<string, mixed>|null  $periode
-     * @param  array<string, mixed>|null  $jurusan
-     * @return array<string, mixed>
+     * Respons laporan kosong.
      */
-    private function kosong(string $jenis, ?array $periode, ?array $jurusan): array
-    {
+    private function kosong(
+        string $jenis,
+        ?array $periode,
+        ?array $jurusan
+    ): array {
         $ringkasan = $jenis === 'presensi'
             ? [
-                'total_siswa' => 0, 'total_hari_tercatat' => 0, 'hadir' => 0, 'izin' => 0,
-                'sakit' => 0, 'alpha' => 0, 'belum_lengkap' => 0,
-                'persentase_kehadiran' => null, 'presensi_terakhir' => null,
+                'total_siswa' => 0,
+                'total_hari_tercatat' => 0,
+                'hadir' => 0,
+                'izin' => 0,
+                'sakit' => 0,
+                'alpha' => 0,
+                'belum_lengkap' => 0,
+                'persentase_kehadiran' => null,
+                'presensi_terakhir' => null,
             ]
             : [
-                'total_siswa' => 0, 'jurnal_masuk' => 0, 'terverifikasi' => 0,
-                'perlu_review' => 0, 'revisi' => 0, 'persentase_terverifikasi' => null,
+                'total_siswa' => 0,
+                'jurnal_masuk' => 0,
+                'terverifikasi' => 0,
+                'perlu_review' => 0,
+                'revisi' => 0,
+                'persentase_terverifikasi' => null,
             ];
 
         return [
