@@ -43,9 +43,19 @@ class SiswaIzinJurnalTest extends TestCase
             $table->boolean('wajib_ganti_password')->default(false);
             $table->timestamps();
         });
+        Schema::create('jurusan', function (Blueprint $table): void {
+            $table->id();
+            $table->string('nama');
+        });
+        Schema::create('kelas', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('jurusan_id')->nullable();
+            $table->string('nama');
+        });
         Schema::create('siswa', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('user_id')->nullable();
+            $table->unsignedBigInteger('kelas_id')->nullable();
             $table->string('nisn');
             $table->string('nama_lengkap');
             $table->string('status_siswa')->default('aktif');
@@ -118,6 +128,49 @@ class SiswaIzinJurnalTest extends TestCase
         Storage::fake('local');
         Storage::fake('public');
         $this->actingAs($this->siswaUser, 'sanctum');
+    }
+
+    public function test_profile_returns_classes_and_their_majors_from_database(): void
+    {
+        $jurusanId = DB::table('jurusan')->insertGetId([
+            'nama' => 'Rekayasa Perangkat Lunak',
+        ]);
+        $kelasId = DB::table('kelas')->insertGetId([
+            'jurusan_id' => $jurusanId,
+            'nama' => 'XI RPL 1',
+        ]);
+        $this->siswa->forceFill(['kelas_id' => $kelasId])->save();
+
+        $this->getJson('/api/v1/siswa/profil')
+            ->assertOk()
+            ->assertJsonPath('data.kelas_id', $kelasId)
+            ->assertJsonPath('data.kelas_options.0.nama', 'XI RPL 1')
+            ->assertJsonPath('data.kelas_options.0.jurusan.nama', 'Rekayasa Perangkat Lunak');
+    }
+
+    public function test_profile_updates_class_and_rejects_unknown_class_ids(): void
+    {
+        $jurusanId = DB::table('jurusan')->insertGetId(['nama' => 'Rekayasa Perangkat Lunak']);
+        $kelasId = DB::table('kelas')->insertGetId([
+            'jurusan_id' => $jurusanId,
+            'nama' => 'XI RPL 1',
+        ]);
+
+        $this->postJson('/api/v1/siswa/profil', ['kelas_id' => $kelasId])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+        $this->assertDatabaseHas('siswa', [
+            'id' => $this->siswa->id,
+            'kelas_id' => $kelasId,
+        ]);
+
+        $this->postJson('/api/v1/siswa/profil', ['kelas_id' => 99999])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('kelas_id');
+        $this->assertDatabaseHas('siswa', [
+            'id' => $this->siswa->id,
+            'kelas_id' => $kelasId,
+        ]);
     }
 
     public function test_izin_uses_the_authenticated_students_placement_only(): void

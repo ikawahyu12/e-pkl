@@ -37,9 +37,30 @@ $foto = !empty($siswa['foto']) ? $siswa['foto'] : $fallback;
         '</div>';
     echo ui_card($fotoHtml);
 
+    $kelasOptions = is_array($siswa['kelas_options'] ?? null) ? $siswa['kelas_options'] : [];
+    $kelasOptionsHtml = '<option value="" disabled' .
+        (empty($siswa['kelas_id']) ? ' selected' : '') .
+        '>' . (empty($kelasOptions) ? 'Daftar kelas belum tersedia' : 'Pilih kelas') . '</option>';
+    foreach ($kelasOptions as $kelas) {
+        if (!is_array($kelas) || !isset($kelas['id'])) {
+            continue;
+        }
+
+        $kelasId = (string) $kelas['id'];
+        $kelasLabel = (string) ($kelas['nama'] ?? '');
+        $jurusanNama = $kelas['jurusan']['nama'] ?? '';
+        if (is_string($jurusanNama) && $jurusanNama !== '') {
+            $kelasLabel .= ' - ' . $jurusanNama;
+        }
+        $selected = $kelasId === (string) ($siswa['kelas_id'] ?? '') ? ' selected' : '';
+        $kelasOptionsHtml .= '<option value="' . e($kelasId) . '"' . $selected . '>' .
+            e($kelasLabel) . '</option>';
+    }
+
+    $kelasDisabled = empty($kelasOptions) ? ' disabled' : '';
     $form =
         '<div class="pf-group"><label>NISN</label><input class="pf-input" value="' . e($siswa['nisn'] ?? '') . '" readonly></div>' .
-        '<div class="pf-group"><label>Kelas / Jurusan</label><input class="pf-input" value="' . e($siswa['kelas'] ?? '') . '" readonly></div>' .
+        '<div class="pf-group"><label for="kelas_id">Kelas / Jurusan</label><select class="pf-input" id="kelas_id" name="kelas_id" required' . $kelasDisabled . '>' . $kelasOptionsHtml . '</select></div>' .
         '<div class="pf-group"><label for="nama_lengkap">Nama Lengkap</label><input class="pf-input" id="nama_lengkap" name="nama_lengkap" value="' . e($siswa['nama_lengkap'] ?? '') . '" required></div>' .
         '<div class="pf-group"><label for="no_hp">No. Handphone</label><input class="pf-input" id="no_hp" name="no_hp" type="tel" pattern="[0-9+]{8,15}" value="' . e($siswa['no_hp'] ?? '') . '" required></div>' .
         '<div class="pf-group" style="margin-bottom:0"><label for="alamat">Alamat</label><textarea class="pf-input" id="alamat" name="alamat" required>' . e($siswa['alamat'] ?? '') . '</textarea></div>';

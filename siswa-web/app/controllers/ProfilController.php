@@ -47,6 +47,8 @@ class ProfilController extends Controller
             'nisn'                       => $s['nisn'] ?? '',
             'nama_lengkap'               => $s['nama_lengkap'] ?? ($d['nama_tampilan'] ?? ''),
             'kelas'                      => $d['kelas'] ?? '',
+            'kelas_id'                   => $d['kelas_id'] ?? ($s['kelas_id'] ?? ''),
+            'kelas_options'              => $d['kelas_options'] ?? [],
             'no_hp'                      => $s['no_hp'] ?? '',
             'email'                      => $s['email_sekolah'] ?? ($d['email'] ?? ''),
             'alamat'                     => $s['alamat'] ?? '',
@@ -120,6 +122,10 @@ class ProfilController extends Controller
             'no_hp'        => trim($_POST['no_hp'] ?? ''),
             'alamat'       => trim($_POST['alamat'] ?? ''),
         ];
+
+        if (isset($_POST['kelas_id']) && $_POST['kelas_id'] !== '') {
+            $fields['kelas_id'] = $_POST['kelas_id'];
+        }
 
         if (!empty($_FILES['foto']['name'])) {
             if (($_FILES['foto']['error'] ?? 0) !== UPLOAD_ERR_OK) {
