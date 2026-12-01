@@ -41,12 +41,31 @@ class ProfilController extends Controller
         $guruPembimbing = null;
 
         if ($penempatan) {
+            $picInstansi = $penempatan->pic;
+            if (! $picInstansi && $penempatan->instansi) {
+                $picInstansi = $penempatan->instansi
+                    ->picInstansi()
+                    ->where('aktif', true)
+                    ->orderBy('nama')
+                    ->first();
+            }
+
+            $namaPembimbingLapangan = trim((string) ($picInstansi?->nama ?? ''));
+            $kontakPembimbingLapangan = trim((string) ($picInstansi?->no_hp ?? ''));
+
+            if ($namaPembimbingLapangan === '') {
+                $namaPembimbingLapangan = trim((string) ($penempatan->instansi?->nama_penanggung_jawab ?? ''));
+            }
+            if ($kontakPembimbingLapangan === '') {
+                $kontakPembimbingLapangan = trim((string) ($penempatan->instansi?->telepon ?? ''));
+            }
+
             $pkl = [
                 'status'              => $penempatan->status,
                 'nama_perusahaan'     => $penempatan->instansi?->nama,
                 'alamat_instansi'     => $penempatan->instansi?->alamat,
-                'pembimbing_lapangan' => $penempatan->pic?->nama,
-                'kontak_pembimbing'   => $penempatan->pic?->no_hp,
+                'pembimbing_lapangan' => $namaPembimbingLapangan ?: null,
+                'kontak_pembimbing'   => $kontakPembimbingLapangan ?: null,
                 'tanggal_mulai'       => $penempatan->tanggal_mulai?->toDateString(),
                 'tanggal_selesai'     => $penempatan->tanggal_selesai?->toDateString(),
             ];

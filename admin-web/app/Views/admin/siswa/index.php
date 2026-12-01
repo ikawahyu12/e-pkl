@@ -77,9 +77,19 @@ if ($searchTerm === '') {
                     FROM penempatan_pkl p
                     INNER JOIN instansi i ON i.id = p.instansi_id
                     WHERE p.siswa_id = s.id
+                    AND p.status != 'dibatalkan'
                     ORDER BY p.tanggal_mulai DESC
                     LIMIT 1
-                ) AS nama_instansi
+                ) AS nama_instansi,
+                (
+                    SELECT g.nama_lengkap
+                    FROM penempatan_pkl p
+                    INNER JOIN guru g ON g.id = p.guru_id
+                    WHERE p.siswa_id = s.id
+                    AND p.status != 'dibatalkan'
+                    ORDER BY p.tanggal_mulai DESC
+                    LIMIT 1
+                ) AS nama_guru
             FROM siswa s
             LEFT JOIN kelas k ON k.id = s.kelas_id
             ORDER BY s.nama_lengkap ASC
@@ -170,9 +180,19 @@ if ($searchTerm === '') {
                             FROM penempatan_pkl p
                             INNER JOIN instansi i ON i.id = p.instansi_id
                             WHERE p.siswa_id = s.id
+                            AND p.status != 'dibatalkan'
                             ORDER BY p.tanggal_mulai DESC
                             LIMIT 1
-                        ) AS nama_instansi
+                        ) AS nama_instansi,
+                        (
+                            SELECT g.nama_lengkap
+                            FROM penempatan_pkl p
+                            INNER JOIN guru g ON g.id = p.guru_id
+                            WHERE p.siswa_id = s.id
+                            AND p.status != 'dibatalkan'
+                            ORDER BY p.tanggal_mulai DESC
+                            LIMIT 1
+                        ) AS nama_guru
                     FROM siswa s
                     LEFT JOIN kelas k ON k.id = s.kelas_id
                     WHERE s.id IN ($placeholders)";
@@ -393,7 +413,7 @@ ob_start();
                                 <td class="sl-nama"><?= $e($s['nama_siswa']) ?></td>
                                 <td><?= $e($s['kelas'] ?? '-') ?></td>
                                 <td><?= $e($s['nama_instansi'] ?? '-') ?></td>
-                                <td>-</td>
+                                <td><?= $e($s['nama_guru'] ?? '-') ?></td>
                                 <td>
                                     <span class="sl-badge <?= $statusClass ?>"><?= $e($statusLabel) ?></span>
                                 </td>
@@ -407,7 +427,7 @@ ob_start();
                                             data-nisn="<?= $e($s['nis'] ?? '-') ?>"
                                             data-kelas="<?= $e($s['kelas'] ?? '-') ?>"
                                             data-instansi="<?= $e($s['nama_instansi'] ?? '-') ?>"
-                                            data-guru="-">Hapus</button>
+                                            data-guru="<?= $e($s['nama_guru'] ?? '-') ?>">Hapus</button>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
