@@ -210,6 +210,11 @@ $e = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES 
             opacity: 1;
         }
 
+        .login-input-group input::-ms-reveal,
+        .login-input-group input::-ms-clear {
+            display: none;
+        }
+
         .login-password-toggle {
             display: inline-flex;
             flex: 0 0 auto;

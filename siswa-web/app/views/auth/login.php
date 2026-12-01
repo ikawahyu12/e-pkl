@@ -287,38 +287,20 @@
             text-align: center;
         }
 
-        .login-help-actions {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 10px;
-            margin-top: 16px;
-        }
-
-        .login-help-button {
-            display: flex;
-            min-height: 42px;
-            align-items: center;
-            justify-content: center;
-            padding: 8px 10px;
-            border: 1px solid #d7e5ff;
-            border-radius: 10px;
-            background: #f4f8ff;
-            color: var(--blue-2);
-            font-size: 12px;
-            font-weight: 700;
+        .login-forgot {
+            margin: 15px 0 0;
+            font-size: .75rem;
             text-align: center;
-            transition: transform .2s, border-color .2s, background .2s;
         }
 
-        .login-help-button:hover {
-            transform: translateY(-1px);
-            border-color: #bdd2fb;
-            background: #edf4ff;
+        .login-forgot a {
+            color: #1768d2;
+            font-weight: 700;
+            text-decoration: none;
         }
 
-        .login-help-button-primary {
-            border-color: transparent;
-            background: #e4efff;
+        .login-forgot a:hover {
+            text-decoration: underline;
         }
 
         @media (max-width: 700px) {
@@ -463,11 +445,9 @@
                 </div>
 
                 <button class="login-submit" id="loginSubmit" type="submit">Masuk</button>
-                <div class="login-help-actions">
-                    <a class="login-help-button" href="<?= e(url('auth/lupaPassword')) ?>">Lupa kata sandi?</a>
-                </div>
-                <p class="login-message">Belum punya akun? Hubungi admin sekolah untuk dibuatkan akun.</p>
-
+                <p class="login-forgot">
+                    <a href="<?= e(url('auth/lupaPassword')) ?>">Lupa kata sandi?</a>
+                </p>
                 <?php if (!empty($error)): ?>
                     <p class="login-message" role="alert"><?= e($error) ?></p>
                 <?php endif; ?>
