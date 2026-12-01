@@ -6,6 +6,7 @@ use App\Models\PenempatanPkl;
 use App\Models\Role;
 use App\Models\Siswa;
 use App\Models\User;
+use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Database\Schema\Blueprint;
@@ -175,6 +176,23 @@ class SiswaIzinJurnalTest extends TestCase
         $this->assertDatabaseMissing('jurnal', [
             'penempatan_id' => $otherPlacement->id,
         ]);
+    }
+
+    public function test_jurnal_history_displays_submission_time_in_wib(): void
+    {
+        Carbon::setTestNow(Carbon::now('UTC')->setTime(13, 15, 0));
+
+        try {
+            $this->postJson('/api/v1/siswa/jurnal', $this->jurnalPayload())
+                ->assertOk()
+                ->assertJsonPath('success', true);
+
+            $this->getJson('/api/v1/siswa/riwayat?tipe=jurnal')
+                ->assertOk()
+                ->assertJsonPath('data.0.jam', '20:15');
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     public function test_other_roles_and_password_change_required_are_denied(): void

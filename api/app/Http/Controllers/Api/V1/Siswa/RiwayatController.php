@@ -189,7 +189,14 @@ class RiwayatController extends Controller
         ?int $refId = null
     ): array {
         $tgl  = Carbon::parse($tanggal);
-        $jam  = $waktu ? Carbon::parse($waktu)->format('H:i') : null;
+        $jam = null;
+        if ($waktu) {
+            $jam = $tipe === 'jurnal'
+                ? Carbon::parse($waktu, (string) config('app.timezone'))
+                    ->setTimezone('Asia/Jakarta')
+                    ->format('H:i')
+                : Carbon::parse($waktu)->format('H:i');
+        }
 
         return [
             'key'           => $key,
