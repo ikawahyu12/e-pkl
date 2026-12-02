@@ -76,7 +76,6 @@ $apiRequest = static function (string $method, string $path, array $query = []) 
     $body = curl_exec($ch);
     $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $error = curl_error($ch);
-    curl_close($ch);
     $json = is_string($body) ? json_decode($body, true) : null;
 
     return [
