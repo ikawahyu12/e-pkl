@@ -7,6 +7,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Models\PenempatanPkl;
 use App\Services\AdminAccountStatusService;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -411,6 +412,60 @@ class AdminTeacherController extends Controller
         int $user,
         AdminAccountStatusService $statusService
     ): JsonResponse {
+        $teacher = $this->findTeacher($user);
+        $account = $teacher?->user;
+        if (! $teacher || ! $account) {
+            return $this->notFound();
+        }
+
+        if ($account->status === 'nonaktif') {
+            try {
+                $removed = DB::transaction(function () use ($teacher, $user): bool {
+                    $lockedTeacher = Guru::query()->lockForUpdate()->find($teacher->id);
+                    $lockedAccount = User::query()->with('role')->lockForUpdate()->find($user);
+
+                    if (
+                        ! $lockedTeacher
+                        || ! $lockedAccount
+                        || $lockedAccount->role?->nama !== 'guru'
+                    ) {
+                        return false;
+                    }
+                    if ($lockedAccount->status !== 'nonaktif') {
+                        return false;
+                    }
+
+                    $lockedTeacher->user_id = null;
+                    $lockedTeacher->status_bimbingan = 'nonaktif';
+                    $lockedTeacher->save();
+                    $lockedAccount->tokens()->delete();
+                    $lockedAccount->delete();
+
+                    return true;
+                }, attempts: 3);
+            } catch (QueryException $exception) {
+                error_log('Teacher account removal failed for user ' . $user . ': ' . $exception->getMessage());
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Akun Guru tidak dapat dihapus karena masih terhubung dengan data lain.',
+                ], 409);
+            }
+
+            if (! $removed) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Status akun berubah. Muat ulang daftar sebelum menghapusnya.',
+                ], 409);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Akun Guru dihapus dari daftar. Profil dan riwayat tetap disimpan.',
+                'data' => null,
+            ]);
+        }
+
         $data = $request->validate([
             'reassignments' => ['sometimes', 'array'],
             'reassignments.*' => ['array:penempatan_id,guru_baru_id,alasan'],
@@ -436,7 +491,7 @@ class AdminTeacherController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Akun Guru berhasil dinonaktifkan.',
+            'message' => 'Akun Guru dinonaktifkan. Klik Hapus lagi untuk menghapus akun login dari daftar; profil dan riwayat tetap disimpan.',
             'data' => null,
         ]);
     }

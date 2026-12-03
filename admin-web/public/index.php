@@ -6,6 +6,7 @@ $adminRoot = dirname(__DIR__);
 
 require_once $adminRoot . '/app/Support/Csrf.php';
 require_once $adminRoot . '/app/Support/AdminApiClient.php';
+require_once $adminRoot . '/app/Support/AdminBulkAccountImport.php';
 
 $scriptPath = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '/index.php');
 $publicDirectory = str_replace('\\', '/', dirname($scriptPath));
@@ -829,6 +830,245 @@ if ($requestMethod === 'POST' && is_string($masterDataAction) && in_array($maste
     exit;
 }
 
+$bulkRole = $_GET['role'] ?? 'siswa';
+$bulkRoles = ['admin', 'siswa', 'guru'];
+$bulkAction = $_POST['action'] ?? null;
+$bulkPageUrl = static function (string $role) use ($routerUrl): string {
+    return $routerUrl . '?' . http_build_query(['page' => 'bulk-users', 'role' => $role]);
+};
+
+if (
+    $requestMethod === 'POST'
+    && $routePage === 'bulk-users'
+    && is_string($bulkAction)
+    && in_array($bulkAction, ['bulk-account-preview', 'bulk-account-update', 'bulk-account-generate'], true)
+) {
+    if (!AdminCsrf::verify($_POST['csrf_token'] ?? null)) {
+        http_response_code(419);
+        echo '419 - Sesi formulir tidak valid atau telah kedaluwarsa.';
+        exit;
+    }
+
+    if (!is_string($bulkRole) || !in_array($bulkRole, $bulkRoles, true)) {
+        http_response_code(400);
+        echo 'Role akun tidak valid.';
+        exit;
+    }
+
+    if ($bulkAction === 'bulk-account-preview') {
+        unset($_SESSION['bulk_account_preview'], $_SESSION['bulk_account_results'], $_SESSION['bulk_account_error'], $_SESSION['bulk_account_notice']);
+        try {
+            $classIds = [];
+            if ($bulkRole === 'siswa') {
+                $classResult = $api->adminStudentClasses((string) ($_SESSION['admin_token'] ?? ''));
+                if ($classResult['status'] < 200 || $classResult['status'] >= 300 || !is_array($classResult['body']['data'] ?? null)) {
+                    throw new RuntimeException($classResult['body']['message'] ?? 'Daftar kelas tidak dapat dimuat untuk validasi.');
+                }
+                $bulkClasses = $classResult['body']['data'];
+                $classIds = array_values(array_map(
+                    static fn ($class): int => (int) ($class['id'] ?? 0),
+                    $bulkClasses
+                ));
+            }
+
+            $upload = $_FILES['account_file'] ?? null;
+            if (!is_array($upload) || (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                if (is_array($upload) && (int) ($upload['error'] ?? 0) === UPLOAD_ERR_INI_SIZE) {
+                    throw new InvalidArgumentException('Ukuran file melebihi batas server. Maksimal 2 MB.');
+                }
+                throw new InvalidArgumentException('Pilih file CSV yang dapat diunggah.');
+            }
+            $extension = strtolower(pathinfo((string) ($upload['name'] ?? ''), PATHINFO_EXTENSION));
+            if (!is_string($upload['tmp_name'] ?? null) || !is_uploaded_file($upload['tmp_name'])) {
+                throw new InvalidArgumentException('File unggahan tidak valid.');
+            }
+
+            if ($extension === 'xlsx') {
+                $parsed = AdminBulkAccountImport::readXlsx($upload['tmp_name'], $bulkRole, $classIds);
+            } elseif ($extension === 'csv') {
+                $parsed = AdminBulkAccountImport::readCsv($upload['tmp_name'], $bulkRole, $classIds);
+            } else {
+                throw new InvalidArgumentException('Format file harus Excel .xlsx atau CSV.');
+            }
+            $_SESSION['bulk_account_preview'] = [
+                'role' => $bulkRole,
+                'token' => bin2hex(random_bytes(32)),
+                'created_at' => time(),
+                'rows' => $parsed['rows'],
+            ];
+            unset($_SESSION['bulk_account_error'], $_SESSION['bulk_account_results']);
+        } catch (Throwable $exception) {
+            error_log('Admin bulk account preview failed: ' . $exception->getMessage());
+            $_SESSION['bulk_account_error'] = $exception instanceof InvalidArgumentException
+                ? $exception->getMessage()
+                : 'File tidak dapat diperiksa. Pastikan API tersedia dan coba lagi.';
+        }
+
+        header('Location: ' . $bulkPageUrl($bulkRole));
+        exit;
+    }
+
+    $preview = $_SESSION['bulk_account_preview'] ?? null;
+    $submittedToken = $_POST['preview_token'] ?? null;
+    if (
+        !is_array($preview)
+        || ($preview['role'] ?? null) !== $bulkRole
+        || !is_string($submittedToken)
+        || !is_string($preview['token'] ?? null)
+        || !hash_equals($preview['token'], $submittedToken)
+        || !is_int($preview['created_at'] ?? null)
+        || $preview['created_at'] < time() - 1800
+        || !is_array($preview['rows'] ?? null)
+    ) {
+        unset($_SESSION['bulk_account_preview']);
+        $_SESSION['bulk_account_error'] = 'Pratinjau telah kedaluwarsa atau tidak valid. Unggah file kembali.';
+        header('Location: ' . $bulkPageUrl($bulkRole));
+        exit;
+    }
+
+    if ($bulkAction === 'bulk-account-update') {
+        try {
+            $submittedRows = $_POST['rows'] ?? null;
+            if (!is_array($submittedRows) || count($submittedRows) !== count($preview['rows'])) {
+                throw new InvalidArgumentException('Daftar baris yang diedit tidak sesuai pratinjau.');
+            }
+
+            $classIds = [];
+            if ($bulkRole === 'siswa') {
+                $classResult = $api->adminStudentClasses((string) ($_SESSION['admin_token'] ?? ''));
+                if ($classResult['status'] < 200 || $classResult['status'] >= 300 || !is_array($classResult['body']['data'] ?? null)) {
+                    throw new RuntimeException($classResult['body']['message'] ?? 'Daftar kelas tidak dapat dimuat untuk validasi.');
+                }
+                $classIds = array_values(array_map(
+                    static fn ($class): int => (int) ($class['id'] ?? 0),
+                    $classResult['body']['data']
+                ));
+            }
+
+            $fieldNames = array_keys(AdminBulkAccountImport::columnLabels($bulkRole));
+            $updatedRows = [];
+            foreach ($preview['rows'] as $index => $row) {
+                $submittedRow = $submittedRows[$index] ?? null;
+                if (!is_array($submittedRow) || !is_array($row['data'] ?? null)) {
+                    throw new InvalidArgumentException('Data baris pratinjau tidak valid.');
+                }
+
+                $data = $row['data'];
+                foreach ($fieldNames as $fieldName) {
+                    $value = $submittedRow[$fieldName] ?? null;
+                    if (!is_string($value) && !is_numeric($value)) {
+                        throw new InvalidArgumentException('Semua kolom harus dikirim sebagai teks.');
+                    }
+                    $value = trim((string) $value);
+                    if ($fieldName === 'password' && $value === '') {
+                        continue;
+                    }
+                    $data[$fieldName] = $value;
+                }
+                $updatedRows[] = [
+                    'row_number' => (int) ($row['row_number'] ?? 0),
+                    'data' => $data,
+                    'errors' => [],
+                ];
+            }
+
+            $preview['rows'] = AdminBulkAccountImport::validateRows($updatedRows, $bulkRole, $classIds);
+            $preview['token'] = bin2hex(random_bytes(32));
+            $preview['created_at'] = time();
+            $_SESSION['bulk_account_preview'] = $preview;
+            $_SESSION['bulk_account_notice'] = 'Perubahan disimpan. Periksa kembali validasi sebelum membuat akun.';
+            unset($_SESSION['bulk_account_error']);
+        } catch (InvalidArgumentException $exception) {
+            $_SESSION['bulk_account_error'] = $exception->getMessage();
+        } catch (Throwable $exception) {
+            error_log('Admin bulk account edit failed: ' . $exception->getMessage());
+            $_SESSION['bulk_account_error'] = 'Perubahan tidak dapat diperiksa. Pastikan API tersedia dan coba lagi.';
+        }
+
+        header('Location: ' . $bulkPageUrl($bulkRole));
+        exit;
+    }
+
+    foreach ($preview['rows'] as $row) {
+        if (!is_array($row) || !empty($row['errors'])) {
+            $_SESSION['bulk_account_error'] = 'Data masih memiliki kesalahan validasi. Periksa kembali pratinjau sebelum membuat akun.';
+            header('Location: ' . $bulkPageUrl($bulkRole));
+            exit;
+        }
+    }
+
+    unset($_SESSION['bulk_account_preview']);
+    $token = $_SESSION['admin_token'] ?? '';
+    $results = [];
+    $createdCount = 0;
+    foreach ($preview['rows'] as $row) {
+        $data = is_array($row['data'] ?? null) ? $row['data'] : [];
+        $payload = [
+            'nama' => $data['nama'] ?? '',
+            'username' => $data['username'] ?? '',
+            'password' => $data['password'] ?? '',
+            'status' => strtolower($data['status'] ?? 'aktif'),
+        ];
+        if (($data['email'] ?? '') !== '') {
+            $payload['email'] = $data['email'];
+        }
+
+        try {
+            if (!is_string($token) || $token === '') {
+                throw new RuntimeException('Sesi Admin tidak valid. Silakan login kembali.');
+            }
+            if ($bulkRole === 'admin') {
+                $response = $api->createAdminUser($token, $payload);
+            } elseif ($bulkRole === 'guru') {
+                $response = $api->createAdminTeacher($token, $payload);
+            } else {
+                $payload['kelas_id'] = ($data['kelas_id'] ?? '') !== '' ? (int) $data['kelas_id'] : null;
+                $response = $api->createAdminStudent($token, $payload);
+            }
+
+            $success = $response['status'] >= 200 && $response['status'] < 300;
+            $message = $response['body']['message'] ?? ($success ? 'Akun berhasil dibuat.' : 'Akun ditolak oleh server.');
+            $errors = $response['body']['errors'] ?? [];
+            if (!$success && is_array($errors)) {
+                $fieldErrors = [];
+                foreach ($errors as $messages) {
+                    foreach ((array) $messages as $fieldMessage) {
+                        if (is_string($fieldMessage)) {
+                            $fieldErrors[] = $fieldMessage;
+                        }
+                    }
+                }
+                if ($fieldErrors !== []) {
+                    $message .= ' ' . implode(' ', array_unique($fieldErrors));
+                }
+            }
+        } catch (Throwable $exception) {
+            error_log('Admin bulk account generation failed on CSV row ' . (int) ($row['row_number'] ?? 0) . ': ' . $exception->getMessage());
+            $success = false;
+            $message = 'Permintaan gagal karena koneksi API tidak tersedia.';
+        }
+
+        if ($success) {
+            $createdCount++;
+        }
+        $results[] = [
+            'row_number' => (int) ($row['row_number'] ?? 0),
+            'username' => (string) ($data['username'] ?? ''),
+            'success' => $success,
+            'message' => $message,
+        ];
+    }
+
+    $_SESSION['bulk_account_results'] = [
+        'role' => $bulkRole,
+        'results' => $results,
+        'created_count' => $createdCount,
+        'return_page' => ['admin' => 'manajemen-admin', 'siswa' => 'manajemen-siswa', 'guru' => 'manajemen-guru'][$bulkRole],
+    ];
+    header('Location: ' . $bulkPageUrl($bulkRole));
+    exit;
+}
+
 $adminUserAction = $_POST['action'] ?? null;
 
 if (
@@ -1601,6 +1841,89 @@ switch ($routePage) {
         }
 
         require $adminRoot . '/app/Views/admin/manajemen_pkl/detail.php';
+        break;
+
+    case 'bulk-users-template':
+        $templateRole = $_GET['role'] ?? 'siswa';
+        if (!is_string($templateRole) || !in_array($templateRole, $bulkRoles, true)) {
+            http_response_code(400);
+            echo 'Role akun tidak valid.';
+            break;
+        }
+
+        $templateClasses = [];
+        if ($templateRole === 'siswa') {
+            try {
+                $classResult = $api->adminStudentClasses($adminApiToken);
+                if ($classResult['status'] < 200 || $classResult['status'] >= 300 || !is_array($classResult['body']['data'] ?? null)) {
+                    throw new RuntimeException($classResult['body']['message'] ?? 'Daftar kelas tidak dapat dimuat.');
+                }
+                $templateClasses = $classResult['body']['data'];
+            } catch (Throwable $exception) {
+                error_log('Student class template reference failed: ' . $exception->getMessage());
+                http_response_code(503);
+                echo 'Daftar kelas belum tersedia untuk membuat template. Coba lagi setelah koneksi pulih.';
+                break;
+            }
+        }
+
+        $temporaryBase = tempnam(sys_get_temp_dir(), 'epkl-template-');
+        if ($temporaryBase === false) {
+            throw new RuntimeException('File sementara template tidak dapat dibuat.');
+        }
+        unlink($temporaryBase);
+        $templatePath = $temporaryBase . '.xlsx';
+        try {
+            AdminBulkAccountImport::writeXlsxTemplate($templatePath, $templateRole, $templateClasses);
+            header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+            header('Content-Disposition: attachment; filename="template-akun-' . $templateRole . '-v2.xlsx"');
+            header('Cache-Control: no-store, private');
+            header('Pragma: no-cache');
+            header('X-Content-Type-Options: nosniff');
+            if (readfile($templatePath) === false) {
+                throw new RuntimeException('File Excel template tidak dapat dikirim.');
+            }
+        } finally {
+            if (is_file($templatePath)) {
+                unlink($templatePath);
+            }
+        }
+        exit;
+
+    case 'bulk-users':
+        $bulkMaxRows = AdminBulkAccountImport::MAX_ROWS;
+        if (!is_string($bulkRole) || !in_array($bulkRole, $bulkRoles, true)) {
+            http_response_code(404);
+            $adminPageError = 'Role akun tidak valid.';
+            break;
+        }
+
+        $bulkError = $_SESSION['bulk_account_error'] ?? null;
+        unset($_SESSION['bulk_account_error']);
+        $bulkNotice = $_SESSION['bulk_account_notice'] ?? null;
+        unset($_SESSION['bulk_account_notice']);
+        $bulkResultsState = $_SESSION['bulk_account_results'] ?? null;
+        if (is_array($bulkResultsState) && ($bulkResultsState['role'] ?? null) === $bulkRole) {
+            $bulkResults = $bulkResultsState['results'] ?? [];
+            $bulkCreatedCount = (int) ($bulkResultsState['created_count'] ?? 0);
+            $bulkReturnPage = (string) ($bulkResultsState['return_page'] ?? '');
+            unset($_SESSION['bulk_account_results']);
+        }
+        $bulkPreview = $_SESSION['bulk_account_preview'] ?? null;
+        if (
+            is_array($bulkPreview)
+            && ($bulkPreview['role'] ?? null) === $bulkRole
+            && is_int($bulkPreview['created_at'] ?? null)
+            && $bulkPreview['created_at'] >= time() - 1800
+        ) {
+            $bulkRows = $bulkPreview['rows'] ?? [];
+            $bulkPreviewToken = $bulkPreview['token'] ?? null;
+        } elseif (is_array($bulkPreview)) {
+            unset($_SESSION['bulk_account_preview']);
+            $bulkNotice = 'Pratinjau sebelumnya telah kedaluwarsa. Silakan unggah file kembali.';
+        }
+
+        require $adminRoot . '/app/Views/admin/manajemen_user/bulk.php';
         break;
 
     case 'manajemen-admin':

@@ -51,23 +51,30 @@ main.container{flex:1;display:flex;flex-direction:column;gap:18px;padding-top:24
 .back{display:inline-flex;align-items:center;gap:6px;padding:8px 14px 8px 10px;border-radius:999px;background:#fff;border:1px solid var(--line);color:var(--blue-2);font-weight:700;font-size:13px;transition:.2s}
 .back:hover{box-shadow:var(--shadow);transform:translateX(-2px)}
 
-/* ---------- hero dashboard ---------- */
-.hero{position:relative;overflow:hidden;display:grid;gap:22px;padding:28px;border-radius:28px;background:var(--grad);color:#fff;box-shadow:0 24px 50px -24px rgba(11,92,213,.75)}
-.hero::before,.hero::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.1);pointer-events:none}
-.hero::before{width:320px;height:320px;right:-90px;top:-130px}
-.hero::after{width:200px;height:200px;left:-70px;bottom:-110px}
-.hero>*{position:relative;z-index:1}
-.eyebrow{display:inline-block;padding:4px 12px;border-radius:999px;background:rgba(255,255,255,.18);font-size:12px;font-weight:700;margin-bottom:12px}
-.hero h2{font-size:30px;font-weight:800;letter-spacing:-.02em;line-height:1.2}
-.hero-sub{opacity:.88;margin-top:4px}
-.hero-clock{margin-top:22px;display:flex;flex-direction:column}
-.hero-clock small{opacity:.85;font-weight:600}
-.hero-clock strong{font-size:42px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.15}
-.hero-status{display:flex;flex-direction:column;gap:12px;align-items:flex-start;padding:20px;border-radius:22px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-.hero-status small{font-weight:700;opacity:.9}
-.hero-status p{font-size:13px;opacity:.92}
-.hero-status .btn{margin-top:auto}
-@media (min-width:800px){.hero{grid-template-columns:1.35fr 1fr;align-items:stretch;padding:34px}}
+/* ---------- dashboard greeting & attendance ---------- */
+.dashboard-hero{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(280px,.8fr);gap:18px;align-items:stretch}
+.welcome-card{position:relative;isolation:isolate;overflow:hidden;min-width:0;padding:clamp(24px,4vw,36px);border-radius:28px;background:var(--grad);color:#fff;box-shadow:0 24px 50px -24px rgba(11,92,213,.65)}
+.welcome-card::before,.welcome-card::after{position:absolute;z-index:-1;content:"";border-radius:50%;background:rgba(255,255,255,.12);pointer-events:none}
+.welcome-card::before{width:300px;height:300px;right:-100px;top:-160px}
+.welcome-card::after{width:180px;height:180px;left:-90px;bottom:-125px}
+.eyebrow{display:inline-block;padding:5px 13px;border:1px solid rgba(255,255,255,.2);border-radius:999px;background:rgba(255,255,255,.16);font-size:12px;font-weight:700;margin-bottom:14px}
+.welcome-card h2{font-size:clamp(27px,3.2vw,36px);font-weight:800;letter-spacing:-.03em;line-height:1.2;overflow-wrap:anywhere}
+.welcome-sub{margin-top:7px;opacity:.9;font-size:14px}
+.hero-clock{display:flex;flex-direction:column;gap:6px;margin-top:28px;padding-top:18px;border-top:1px solid rgba(255,255,255,.24)}
+.clock-label{display:flex;align-items:center;gap:8px;color:rgba(255,255,255,.86)}
+.clock-label small{font-size:12px;font-weight:600}
+.clock-indicator{width:8px;height:8px;flex:none;border-radius:50%;background:#a7f3d0;box-shadow:0 0 0 4px rgba(167,243,208,.16)}
+.hero-clock strong{font-size:clamp(32px,4vw,48px);font-weight:800;letter-spacing:-.04em;font-variant-numeric:tabular-nums;line-height:1.15;white-space:nowrap}
+.attendance-card{display:grid;min-width:0;grid-template-columns:minmax(0,1.15fr) minmax(96px,.85fr);grid-template-areas:"copy art" "action action" "note note";align-items:center;gap:12px;padding:clamp(20px,3vw,28px);border:1px solid #e4edfb;border-radius:26px;background:linear-gradient(145deg,#fff 35%,#f8fbff 100%);box-shadow:0 14px 34px -18px rgba(15,35,80,.2)}
+.attendance-copy{grid-area:copy;display:flex;min-width:0;flex-direction:column;align-items:flex-start;gap:8px}
+.attendance-copy small{color:var(--blue-2);font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.attendance-copy h3{color:var(--text);font-size:clamp(18px,2vw,22px);font-weight:800;letter-spacing:-.03em;line-height:1.25}
+.attendance-copy p{margin-top:2px;color:#536783;font-size:12px;line-height:1.6}
+.attendance-art{grid-area:art;width:100%;max-width:160px;justify-self:end}
+.attendance-art svg{display:block;width:100%;height:auto;overflow:visible}
+.attendance-card .btn{grid-area:action;min-height:50px;border-radius:14px}
+.attendance-note{grid-area:note;color:#8493a9;font-size:11px;line-height:1.5}
+@media (max-width:799px){.dashboard-hero{grid-template-columns:minmax(0,1fr);gap:14px}}
 
 /* ---------- menu utama ---------- */
 .section-title{font-size:16px;font-weight:800;letter-spacing:-.01em;margin-top:6px}
@@ -90,9 +97,6 @@ main.container{flex:1;display:flex;flex-direction:column;gap:18px;padding-top:24
 @media (max-width:640px){
   .menu-grid{grid-template-columns:1fr 1fr;gap:12px}
   .menu-card:last-child:nth-child(odd){grid-column:1/-1}
-  .hero{padding:22px;border-radius:24px}
-  .hero h2{font-size:24px}
-  .hero-clock strong{font-size:34px}
   .user-name{display:none}
   .user-chip{padding:5px}
 }
@@ -237,8 +241,14 @@ main.container{flex:1;display:flex;flex-direction:column;gap:18px;padding-top:24
   .page-head{gap:10px}
   .page-head h1{font-size:21px}
   .back{padding:7px 11px 7px 9px;font-size:12px}
-  .hero{gap:18px;padding:20px;border-radius:22px}
-  .hero-status{padding:16px;border-radius:18px}
+  .dashboard-hero{gap:12px}
+  .welcome-card{padding:24px;border-radius:22px}
+  .welcome-card h2{font-size:clamp(24px,7vw,30px)}
+  .hero-clock{margin-top:22px}
+  .hero-clock strong{font-size:clamp(28px,8vw,36px)}
+  .attendance-card{grid-template-columns:minmax(0,1.15fr) minmax(88px,.85fr);gap:10px;padding:18px;border-radius:20px}
+  .attendance-art{max-width:130px}
+  .attendance-card .btn{min-height:48px}
   .card{padding:16px}
   .grid-2{grid-template-columns:1fr}
   .stat{padding:12px}

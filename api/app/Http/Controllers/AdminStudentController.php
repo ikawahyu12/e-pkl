@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\AdminAccountStatusService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
@@ -419,6 +420,60 @@ class AdminStudentController extends Controller
         AdminAccountStatusService $statusService
     ): JsonResponse
     {
+        $student = $this->findStudent($user);
+        $account = $student?->user;
+        if (! $student || ! $account) {
+            return $this->notFound();
+        }
+
+        if ($account->status === 'nonaktif') {
+            try {
+                $removed = DB::transaction(function () use ($student, $user): bool {
+                    $lockedStudent = Siswa::query()->lockForUpdate()->find($student->id);
+                    $lockedAccount = User::query()->with('role')->lockForUpdate()->find($user);
+
+                    if (
+                        ! $lockedStudent
+                        || ! $lockedAccount
+                        || $lockedAccount->role?->nama !== 'siswa'
+                    ) {
+                        return false;
+                    }
+                    if ($lockedAccount->status !== 'nonaktif') {
+                        return false;
+                    }
+
+                    $lockedStudent->user_id = null;
+                    $lockedStudent->status_siswa = 'nonaktif';
+                    $lockedStudent->save();
+                    $lockedAccount->tokens()->delete();
+                    $lockedAccount->delete();
+
+                    return true;
+                }, attempts: 3);
+            } catch (QueryException $exception) {
+                error_log('Student account removal failed for user ' . $user . ': ' . $exception->getMessage());
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Akun Siswa tidak dapat dihapus karena masih terhubung dengan data lain.',
+                ], 409);
+            }
+
+            if (! $removed) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Status akun berubah. Muat ulang daftar sebelum menghapusnya.',
+                ], 409);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Akun Siswa dihapus dari daftar. Profil dan riwayat tetap disimpan.',
+                'data' => null,
+            ]);
+        }
+
         $data = $request->validate([
             'alasan_kode' => [
                 'sometimes',
@@ -456,7 +511,7 @@ class AdminStudentController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Akun siswa berhasil dinonaktifkan.',
+            'message' => 'Akun Siswa dinonaktifkan. Klik Hapus lagi untuk menghapus akun login dari daftar; profil dan riwayat tetap disimpan.',
             'data' => null,
         ]);
     }

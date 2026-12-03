@@ -49,9 +49,14 @@ ob_start();
                 <p class="text-muted small mb-0">Kelola username, password, dan status akun guru pembimbing.</p>
             </div>
             <!-- TAMBAH AKUN: Disesuaikan menggunakan ?page=create-guru -->
-            <a href="?page=create-guru" class="btn btn-info mt-2 mt-md-0">
-                <i class="fas fa-plus mr-1"></i> Tambah Akun Guru
-            </a>
+            <div class="mt-2 mt-md-0">
+                <a href="?page=bulk-users&amp;role=guru" class="btn btn-outline-success">
+                    <i class="fas fa-users mr-1"></i> Buat Akun Massal
+                </a>
+                <a href="?page=create-guru" class="btn btn-info">
+                    <i class="fas fa-plus mr-1"></i> Tambah Akun Guru
+                </a>
+            </div>
         </div>
 
         <div class="alert alert-light border small mb-4">
@@ -120,11 +125,15 @@ ob_start();
                             <td class="sl-aksi">
                                 <a class="a-detail" href="?page=detail-guru&amp;id=<?= (int) $user['id'] ?>">Detail</a>
                                 <a class="a-edit" href="?page=edit-guru&amp;id=<?= (int) $user['id'] ?>">Edit</a>
-                                <form method="post" action="?page=manajemen-guru" class="d-inline" onsubmit="return confirm('Yakin ingin menghapus akun guru ini? Akun akan dinonaktifkan dan riwayat penempatan tetap disimpan.')">
+                                <?php $accountInactive = strtolower((string) ($user['status'] ?? '')) === 'nonaktif'; ?>
+                                <?php $deleteConfirmation = $accountInactive
+                                    ? 'Hapus permanen akun login ini dari daftar? Profil dan riwayat tetap disimpan.'
+                                    : 'Akun akan dinonaktifkan terlebih dahulu. Jika memiliki penempatan aktif, alihkan dahulu. Klik Hapus lagi setelahnya untuk menghapus akun login dari daftar.'; ?>
+                                <form method="post" action="?page=manajemen-guru" class="d-inline" onsubmit="return confirm('<?= $escape($deleteConfirmation) ?>')">
                                     <input type="hidden" name="action" value="teacher-user-delete">
                                     <input type="hidden" name="csrf_token" value="<?= $escape($csrfToken) ?>">
                                     <input type="hidden" name="user_id" value="<?= (int) $user['id'] ?>">
-                                    <button type="submit" class="a-hapus">Hapus</button>
+                                    <button type="submit" class="a-hapus"><?= $accountInactive ? 'Hapus Permanen' : 'Hapus' ?></button>
                                 </form>
                             </td>
                         </tr>

@@ -58,7 +58,7 @@ class AdminStudentTeacherManagementTest extends TestCase
 
         Schema::create('siswa', function (Blueprint $table): void {
             $table->id();
-            $table->unsignedBigInteger('user_id')->unique();
+            $table->unsignedBigInteger('user_id')->nullable()->unique();
             $table->string('nisn')->unique();
             $table->string('nis')->nullable();
             $table->string('nama_lengkap', 120);
@@ -75,7 +75,7 @@ class AdminStudentTeacherManagementTest extends TestCase
 
         Schema::create('guru', function (Blueprint $table): void {
             $table->id();
-            $table->unsignedBigInteger('user_id')->unique();
+            $table->unsignedBigInteger('user_id')->nullable()->unique();
             $table->string('nip')->unique();
             $table->string('nama_lengkap', 120);
             $table->string('status_bimbingan')->default('aktif');
@@ -227,9 +227,12 @@ class AdminStudentTeacherManagementTest extends TestCase
         $this->deleteJson('/api/v1/admin/students/'.$studentId, ['alasan_kode' => 'siswa_mengundurkan_diri'])
             ->assertOk()
             ->assertJsonPath('data', null);
-
         $this->assertDatabaseHas('users', ['id' => $studentId, 'status' => 'nonaktif']);
-        $this->assertDatabaseHas('siswa', ['id' => $studentProfileId, 'user_id' => $studentId]);
+        $this->assertDatabaseHas('siswa', [
+            'id' => $studentProfileId,
+            'user_id' => $studentId,
+            'status_siswa' => 'nonaktif',
+        ]);
         $this->assertDatabaseMissing('personal_access_tokens', [
             'tokenable_type' => User::class,
             'tokenable_id' => $studentId,
@@ -241,7 +244,15 @@ class AdminStudentTeacherManagementTest extends TestCase
         $this->deleteJson('/api/v1/admin/students/'.$studentId, ['alasan_kode' => 'siswa_mengundurkan_diri'])
             ->assertOk()
             ->assertJsonPath('data', null);
-        $this->assertDatabaseHas('users', ['id' => $studentId, 'status' => 'nonaktif']);
+        $this->assertDatabaseMissing('users', ['id' => $studentId]);
+        $this->assertDatabaseHas('siswa', [
+            'id' => $studentProfileId,
+            'user_id' => null,
+            'status_siswa' => 'nonaktif',
+        ]);
+        $this->getJson('/api/v1/admin/students?search=1234567891')
+            ->assertOk()
+            ->assertJsonCount(0, 'data.users');
     }
 
     public function test_admin_must_provide_recovery_email_for_new_student_and_teacher_accounts(): void
@@ -528,7 +539,17 @@ class AdminStudentTeacherManagementTest extends TestCase
         $this->deleteJson('/api/v1/admin/teachers/'.$teacherId)
             ->assertOk()
             ->assertJsonPath('data', null);
-        $this->assertDatabaseHas('users', ['id' => $teacherId, 'status' => 'nonaktif']);
+        $this->assertDatabaseMissing('users', ['id' => $teacherId]);
+        $this->assertDatabaseHas('guru', [
+            'id' => $teacherProfileId,
+            'user_id' => null,
+            'status_bimbingan' => 'nonaktif',
+        ]);
+        $this->getJson('/api/v1/admin/teachers?search=19870002')
+            ->assertOk()
+            ->assertJsonCount(0, 'data.users');
+        $this->assertDatabaseHas('penempatan_pkl', ['id' => $placementId, 'guru_id' => $teacherProfileId]);
+        $this->assertDatabaseHas('jurnal', ['id' => $journalId, 'guru_id' => $teacherProfileId]);
     }
 
     public function test_new_inactive_teacher_account_has_nonactive_mentoring_status(): void
@@ -576,6 +597,13 @@ class AdminStudentTeacherManagementTest extends TestCase
         $this->assertDatabaseHas('siswa', ['id' => $studentProfileId, 'user_id' => $student->id]);
         $this->assertDatabaseHas('users', ['id' => $teacher->id, 'status' => 'nonaktif']);
         $this->assertDatabaseHas('guru', ['id' => $teacherProfileId, 'user_id' => $teacher->id]);
+        $this->deleteJson('/api/v1/admin/students/'.$student->id)->assertOk();
+        $this->deleteJson('/api/v1/admin/teachers/'.$teacher->id)->assertOk();
+
+        $this->assertDatabaseMissing('users', ['id' => $student->id]);
+        $this->assertDatabaseHas('siswa', ['id' => $studentProfileId, 'user_id' => null]);
+        $this->assertDatabaseMissing('users', ['id' => $teacher->id]);
+        $this->assertDatabaseHas('guru', ['id' => $teacherProfileId, 'user_id' => null]);
         $this->assertDatabaseHas('penempatan_pkl', ['id' => $studentHistoryId, 'siswa_id' => $studentProfileId]);
         $this->assertDatabaseHas('penempatan_pkl', ['id' => $teacherHistoryId, 'guru_id' => $teacherProfileId]);
         $this->assertDatabaseMissing('personal_access_tokens', [

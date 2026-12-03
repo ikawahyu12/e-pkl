@@ -51,9 +51,14 @@ ob_start();
                 <p class="text-muted small mb-0">Kelola username, password, dan status akun administrator.</p>
             </div>
             <!-- TAMBAH AKUN: Disesuaikan menggunakan ?page=create-admin -->
-            <a href="?page=create-admin" class="btn btn-info mt-2 mt-md-0">
-                <i class="fas fa-plus mr-1"></i> Tambah Akun Admin
-            </a>
+            <div class="mt-2 mt-md-0">
+                <a href="?page=bulk-users&amp;role=admin" class="btn btn-outline-success">
+                    <i class="fas fa-users mr-1"></i> Buat Akun Massal
+                </a>
+                <a href="?page=create-admin" class="btn btn-info">
+                    <i class="fas fa-plus mr-1"></i> Tambah Akun Admin
+                </a>
+            </div>
         </div>
 
         <div class="alert alert-light border small mb-4">
