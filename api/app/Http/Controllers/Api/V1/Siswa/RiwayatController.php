@@ -140,7 +140,7 @@ class RiwayatController extends Controller
                 $labelStatus = match ($status) {
                     'disetujui' => 'Disetujui',
                     'ditolak' => 'Ditolak',
-                    default => 'Menunggu',
+                    default => 'Menunggu disetujui',
                 };
                 $judul = 'Pengajuan ' . ucfirst($jenis);
 

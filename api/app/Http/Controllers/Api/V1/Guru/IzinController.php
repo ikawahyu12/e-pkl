@@ -9,9 +9,63 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\Response;
+use Illuminate\Validation\ValidationException;
 
 class IzinController extends Controller
 {
+    public function validasi(Request $request, int $izin): JsonResponse
+    {
+        $guru = $request->user()->guru;
+        if (! $guru) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Profil Guru tidak ditemukan.',
+            ], 403);
+        }
+
+        $data = $request->validate([
+            'status' => ['required', 'string', 'in:disetujui,ditolak'],
+        ]);
+
+        $pengajuan = DB::table('pengajuan_izin as i')
+            ->join('penempatan_pkl as pp', 'pp.id', '=', 'i.penempatan_id')
+            ->where('i.id', $izin)
+            ->where('pp.guru_id', $guru->id)
+            ->select(['i.id', 'i.status'])
+            ->first();
+
+        if (! $pengajuan) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pengajuan izin tidak ditemukan.',
+            ], 404);
+        }
+
+        if ($pengajuan->status !== 'menunggu') {
+            throw ValidationException::withMessages([
+                'status' => 'Pengajuan izin sudah divalidasi dan tidak dapat divalidasi ulang.',
+            ]);
+        }
+
+        DB::table('pengajuan_izin')
+            ->where('id', $izin)
+            ->update([
+                'status' => $data['status'],
+                'updated_at' => now(),
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => $data['status'] === 'disetujui'
+                ? 'Pengajuan izin berhasil disetujui.'
+                : 'Pengajuan izin berhasil ditolak.',
+            'data' => [
+                'id' => $izin,
+                'status' => $data['status'],
+            ],
+        ]);
+    }
+
     public function index(Request $request): JsonResponse
     {
         $guru = $request->user()->guru;

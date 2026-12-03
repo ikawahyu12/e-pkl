@@ -206,6 +206,8 @@ Route::prefix('v1/guru')->middleware([
     // ----------------------------------------------
 
     Route::get('/izin', [GuruIzinController::class, 'index']);
+    Route::post('/izin/{izin}/validasi', [GuruIzinController::class, 'validasi'])
+        ->whereNumber('izin');
 
     Route::get(
         '/izin/{izin}/lampiran/{lampiran}',

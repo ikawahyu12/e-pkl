@@ -209,10 +209,29 @@ class SiswaBimbinganService
 
         $izinHariIni = DB::table('pengajuan_izin')
             ->whereIn('penempatan_id', $penempatanIds)
-            ->where('status', 'disetujui')
             ->whereDate('tanggal_mulai', '<=', $today)
             ->whereDate('tanggal_selesai', '>=', $today)
-            ->pluck('penempatan_id')
+            ->get(['penempatan_id', 'status'])
+            ->groupBy('penempatan_id');
+        $izinDisetujuiHariIni = $izinHariIni
+            ->filter(fn ($items) => $items->contains(
+                fn ($item) => $item->status === 'disetujui'
+            ))
+            ->keys()
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $izinMenungguHariIni = $izinHariIni
+            ->filter(fn ($items) => $items->contains(
+                fn ($item) => $item->status === 'menunggu'
+            ))
+            ->keys()
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $izinDitolakHariIni = $izinHariIni
+            ->filter(fn ($items) => $items->contains(
+                fn ($item) => $item->status === 'ditolak'
+            ))
+            ->keys()
             ->map(fn ($id) => (int) $id)
             ->all();
 
@@ -224,7 +243,16 @@ class SiswaBimbinganService
             ->where('sp.dibuat_oleh', $guruUserId)
             ->whereDate('sp.tanggal', '>=', $palingAwal)
             ->whereDate('sp.tanggal', '<=', $today)
-            ->get(['pg.instansi_id', 'sp.tanggal', 'sp.status'])
+            ->get([
+                'pg.instansi_id',
+                'sp.id',
+                'sp.tanggal',
+                'sp.status',
+                'sp.jam_masuk_mulai',
+                'sp.jam_masuk_selesai',
+                'sp.jam_pulang_mulai',
+                'sp.jam_pulang_selesai',
+            ])
             ->groupBy('instansi_id');
 
         $jumlahHadir = DB::table('presensi')
@@ -235,7 +263,8 @@ class SiswaBimbinganService
             ->pluck('total', 'penempatan_id');
 
         return $rows->map(function (object $r) use (
-            $today, $presensiHariIni, $izinHariIni, $sesiPerInstansi, $jumlahHadir
+            $today, $presensiHariIni, $izinDisetujuiHariIni, $izinMenungguHariIni,
+            $izinDitolakHariIni, $sesiPerInstansi, $jumlahHadir
         ): array {
             $mulai = $this->tanggal($r->tanggal_mulai);
             $selesai = $this->tanggal($r->tanggal_selesai);
@@ -251,13 +280,37 @@ class SiswaBimbinganService
             $sesiDitutupHariIni = $sesi->contains(
                 fn ($s) => $this->tanggal($s->tanggal) === $today && $s->status === 'ditutup'
             );
+            $sesiHariIni = $sesi->first(
+                fn ($s) => $this->tanggal($s->tanggal) === $today
+            );
+            $presensiSelesaiHariIni = $sesiHariIni
+                ? CarbonImmutable::now(self::TZ)->format('H:i:s') > (string) $sesiHariIni->jam_pulang_selesai
+                : false;
 
             $status = $this->statusHariIni(
                 aktifHariIni: $r->status_penempatan === 'aktif' && $today >= $mulai && $today <= $selesai,
                 catatanHariIni: ($presensiHariIni->get($r->penempatan_id) ?? collect())->pluck('status_harian'),
-                punyaIzinDisetujui: in_array((int) $r->penempatan_id, $izinHariIni, true),
+                punyaIzinDisetujui: in_array((int) $r->penempatan_id, $izinDisetujuiHariIni, true),
+                punyaIzinMenunggu: in_array((int) $r->penempatan_id, $izinMenungguHariIni, true),
+                punyaIzinDitolak: in_array((int) $r->penempatan_id, $izinDitolakHariIni, true),
                 sesiDitutupHariIni: $sesiDitutupHariIni,
+                presensiSelesaiHariIni: $presensiSelesaiHariIni,
             );
+
+            if ($status === 'alpha' && $sesiHariIni) {
+                DB::table('presensi')->updateOrInsert(
+                    [
+                        'sesi_id' => (int) $sesiHariIni->id,
+                        'penempatan_id' => (int) $r->penempatan_id,
+                    ],
+                    [
+                        'tanggal' => $today,
+                        'status_harian' => 'alpha',
+                        'updated_at' => now(),
+                        'created_at' => now(),
+                    ],
+                );
+            }
 
             $hadir = (int) ($jumlahHadir[$r->penempatan_id] ?? 0);
             $persen = $totalSesi > 0 ? (int) min(100, round($hadir / $totalSesi * 100)) : 0;
@@ -292,7 +345,10 @@ class SiswaBimbinganService
         bool $aktifHariIni,
         Collection $catatanHariIni,
         bool $punyaIzinDisetujui,
+        bool $punyaIzinMenunggu,
+        bool $punyaIzinDitolak,
         bool $sesiDitutupHariIni,
+        bool $presensiSelesaiHariIni,
     ): string {
         if (! $aktifHariIni) {
             return 'belum_ada';
@@ -309,7 +365,13 @@ class SiswaBimbinganService
         if ($punyaIzinDisetujui) {
             return 'izin';
         }
-        if ($sesiDitutupHariIni) {
+        if ($punyaIzinMenunggu) {
+            return 'belum_ada';
+        }
+        if ($sesiDitutupHariIni || ($presensiSelesaiHariIni && $punyaIzinDitolak)) {
+            return 'alpha';
+        }
+        if ($presensiSelesaiHariIni) {
             return 'alpha';
         }
 

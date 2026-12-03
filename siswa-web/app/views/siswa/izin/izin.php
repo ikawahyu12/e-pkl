@@ -80,9 +80,7 @@
             notification.hidden = false;
 
             if (result.success) {
-                // Hanya reset form jika berhasil
-                this.reset();
-                izinFileName.textContent = 'Belum ada file dipilih';
+                window.location.href = <?= json_encode(url('riwayat')) ?> + '?tipe=izin';
             }
         } catch (error) {
             notification.className = 'alert alert-danger';

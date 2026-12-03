@@ -186,7 +186,7 @@ class SiswaIzinJurnalTest extends TestCase
 
         $this->assertDatabaseHas('pengajuan_izin', [
             'penempatan_id' => $this->penempatan->id,
-            'status' => 'disetujui',
+            'status' => 'menunggu',
         ]);
         $this->assertDatabaseMissing('pengajuan_izin', [
             'penempatan_id' => $otherPlacement->id,
@@ -206,7 +206,7 @@ class SiswaIzinJurnalTest extends TestCase
                 'tipe' => 'izin',
                 'jenis' => 'sakit',
                 'judul' => 'Pengajuan Sakit',
-                'badge' => 'Disetujui',
+                'badge' => 'Menunggu disetujui',
                 'keterangan' => 'Pemeriksaan uji',
             ]);
     }

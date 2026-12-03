@@ -14,7 +14,7 @@
             <button type="button" data-history-type="attendance" aria-pressed="false">Presensi</button>
             <button type="button" data-history-type="journal" aria-pressed="false">Jurnal</button>
             <!-- Tambahan Tab Izin -->
-            <button type="button" data-history-type="izin" aria-pressed="false">Izin / Sakit</button>
+            <button type="button" data-history-type="izin" aria-pressed="false">Izin</button>
         </div>
 
         <div class="history-filters">
@@ -73,6 +73,20 @@ document.addEventListener('DOMContentLoaded', function() {
     const weekFilter = document.getElementById('history-week');
 
     let currentType = 'all';
+    const tipeParam = new URLSearchParams(window.location.search).get('tipe');
+    if (tipeParam === 'izin') {
+        const izinTab = document.querySelector('[data-history-type="izin"]');
+        if (izinTab) {
+            tabs.forEach(t => {
+                t.classList.remove('is-active');
+                t.setAttribute('aria-pressed', 'false');
+            });
+            izinTab.classList.add('is-active');
+            izinTab.setAttribute('aria-pressed', 'true');
+            currentType = 'izin';
+            applyFilters();
+        }
+    }
 
     // 1. Logika untuk Tab Filter (Semua, Presensi, Jurnal, Izin)
     tabs.forEach(tab => {

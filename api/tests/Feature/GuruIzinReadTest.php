@@ -167,6 +167,49 @@ class GuruIzinReadTest extends TestCase
             );
     }
 
+    public function test_teacher_can_approve_izin(): void
+    {
+        $this->postJson('/api/v1/guru/izin/'.$this->izinId.'/validasi', [
+            'status' => 'disetujui',
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.status', 'disetujui');
+
+        $this->assertDatabaseHas('pengajuan_izin', [
+            'id' => $this->izinId,
+            'status' => 'disetujui',
+        ]);
+    }
+
+    public function test_teacher_can_reject_izin(): void
+    {
+        $this->postJson('/api/v1/guru/izin/'.$this->izinId.'/validasi', [
+            'status' => 'ditolak',
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.status', 'ditolak');
+
+        $this->assertDatabaseHas('pengajuan_izin', [
+            'id' => $this->izinId,
+            'status' => 'ditolak',
+        ]);
+    }
+
+    public function test_teacher_cannot_validate_izin_twice(): void
+    {
+        DB::table('pengajuan_izin')->where('id', $this->izinId)->update([
+            'status' => 'disetujui',
+        ]);
+
+        $this->postJson('/api/v1/guru/izin/'.$this->izinId.'/validasi', [
+            'status' => 'ditolak',
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('status');
+    }
+
     public function test_teacher_can_read_own_private_izin_attachment(): void
     {
         Storage::disk('local')->put('izin/surat.jpg', 'private-image');

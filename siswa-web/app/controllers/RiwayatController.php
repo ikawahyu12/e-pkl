@@ -61,7 +61,7 @@ class RiwayatController extends Controller
                     $pill = 'pill-info';
                     if (in_array($badge, ['Masuk', 'Pulang', 'Disetujui', 'Terkirim'], true)) {
                         $pill = 'pill-ok';
-                    } elseif ($badge === 'Menunggu') {
+                    } elseif (in_array($badge, ['Menunggu', 'Menunggu disetujui'], true)) {
                         $pill = 'pill-warn';
                     } elseif ($badge === 'Ditolak') {
                         $pill = 'pill-danger';
