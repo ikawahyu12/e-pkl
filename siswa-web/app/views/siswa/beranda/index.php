@@ -1,7 +1,7 @@
 <section class="dashboard-hero reveal" aria-label="Beranda siswa">
     <div class="welcome-card">
         <span class="eyebrow">Dashboard Siswa</span>
-        <h2>Halo, <?= e($nama) ?> <span aria-hidden="true">&#128075;</span></h2>
+        <h2>Halo, <?= e($nama) ?></h2>
         <p class="welcome-sub"><?= e($instansi) ?></p>
         <div class="hero-clock">
             <div class="clock-label">
@@ -51,7 +51,11 @@
 
 <div class="section-title">Menu Utama</div>
 <div class="menu-grid">
-    <?php foreach (array_keys(menu_items()) as $i => $key): ?>
+    <?php
+    $menuItems = menu_items();
+    unset($menuItems['profil']);
+    foreach (array_keys($menuItems) as $i => $key):
+    ?>
         <?= ui_menu_card($key, $i) ?>
     <?php endforeach; ?>
 </div>
