@@ -6,6 +6,7 @@ use App\Models\PenempatanPkl;
 use App\Models\Role;
 use App\Models\Siswa;
 use App\Models\User;
+use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Database\Schema\Blueprint;
@@ -42,9 +43,19 @@ class SiswaIzinJurnalTest extends TestCase
             $table->boolean('wajib_ganti_password')->default(false);
             $table->timestamps();
         });
+        Schema::create('jurusan', function (Blueprint $table): void {
+            $table->id();
+            $table->string('nama');
+        });
+        Schema::create('kelas', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('jurusan_id')->nullable();
+            $table->string('nama');
+        });
         Schema::create('siswa', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('user_id')->nullable();
+            $table->unsignedBigInteger('kelas_id')->nullable();
             $table->string('nisn');
             $table->string('nama_lengkap');
             $table->string('status_siswa')->default('aktif');
@@ -119,6 +130,49 @@ class SiswaIzinJurnalTest extends TestCase
         $this->actingAs($this->siswaUser, 'sanctum');
     }
 
+    public function test_profile_returns_classes_and_their_majors_from_database(): void
+    {
+        $jurusanId = DB::table('jurusan')->insertGetId([
+            'nama' => 'Rekayasa Perangkat Lunak',
+        ]);
+        $kelasId = DB::table('kelas')->insertGetId([
+            'jurusan_id' => $jurusanId,
+            'nama' => 'XI RPL 1',
+        ]);
+        $this->siswa->forceFill(['kelas_id' => $kelasId])->save();
+
+        $this->getJson('/api/v1/siswa/profil')
+            ->assertOk()
+            ->assertJsonPath('data.kelas_id', $kelasId)
+            ->assertJsonPath('data.kelas_options.0.nama', 'XI RPL 1')
+            ->assertJsonPath('data.kelas_options.0.jurusan.nama', 'Rekayasa Perangkat Lunak');
+    }
+
+    public function test_profile_updates_class_and_rejects_unknown_class_ids(): void
+    {
+        $jurusanId = DB::table('jurusan')->insertGetId(['nama' => 'Rekayasa Perangkat Lunak']);
+        $kelasId = DB::table('kelas')->insertGetId([
+            'jurusan_id' => $jurusanId,
+            'nama' => 'XI RPL 1',
+        ]);
+
+        $this->postJson('/api/v1/siswa/profil', ['kelas_id' => $kelasId])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+        $this->assertDatabaseHas('siswa', [
+            'id' => $this->siswa->id,
+            'kelas_id' => $kelasId,
+        ]);
+
+        $this->postJson('/api/v1/siswa/profil', ['kelas_id' => 99999])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('kelas_id');
+        $this->assertDatabaseHas('siswa', [
+            'id' => $this->siswa->id,
+            'kelas_id' => $kelasId,
+        ]);
+    }
+
     public function test_izin_uses_the_authenticated_students_placement_only(): void
     {
         $otherSiswa = $this->createStudent(2);
@@ -175,6 +229,23 @@ class SiswaIzinJurnalTest extends TestCase
         $this->assertDatabaseMissing('jurnal', [
             'penempatan_id' => $otherPlacement->id,
         ]);
+    }
+
+    public function test_jurnal_history_displays_submission_time_in_wib(): void
+    {
+        Carbon::setTestNow(Carbon::now('UTC')->setTime(13, 15, 0));
+
+        try {
+            $this->postJson('/api/v1/siswa/jurnal', $this->jurnalPayload())
+                ->assertOk()
+                ->assertJsonPath('success', true);
+
+            $this->getJson('/api/v1/siswa/riwayat?tipe=jurnal')
+                ->assertOk()
+                ->assertJsonPath('data.0.jam', '20:15');
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     public function test_other_roles_and_password_change_required_are_denied(): void

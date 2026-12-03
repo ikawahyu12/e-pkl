@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api\V1\Siswa;
 
 use App\Http\Controllers\Controller;
+use App\Models\Kelas;
 use App\Models\PenempatanPkl;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class ProfilController extends Controller
 {
@@ -23,7 +25,11 @@ class ProfilController extends Controller
             ], 404);
         }
 
-        $siswa->load('kelas');
+        $siswa->load('kelas.jurusan');
+        $kelasOptions = Kelas::query()
+            ->with('jurusan:id,nama')
+            ->orderBy('nama')
+            ->get(['id', 'nama', 'jurusan_id']);
 
         $penempatan = PenempatanPkl::with(['instansi', 'pic', 'guru'])
             ->where('siswa_id', $siswa->id)
@@ -35,12 +41,31 @@ class ProfilController extends Controller
         $guruPembimbing = null;
 
         if ($penempatan) {
+            $picInstansi = $penempatan->pic;
+            if (! $picInstansi && $penempatan->instansi) {
+                $picInstansi = $penempatan->instansi
+                    ->picInstansi()
+                    ->where('aktif', true)
+                    ->orderBy('nama')
+                    ->first();
+            }
+
+            $namaPembimbingLapangan = trim((string) ($picInstansi?->nama ?? ''));
+            $kontakPembimbingLapangan = trim((string) ($picInstansi?->no_hp ?? ''));
+
+            if ($namaPembimbingLapangan === '') {
+                $namaPembimbingLapangan = trim((string) ($penempatan->instansi?->nama_penanggung_jawab ?? ''));
+            }
+            if ($kontakPembimbingLapangan === '') {
+                $kontakPembimbingLapangan = trim((string) ($penempatan->instansi?->telepon ?? ''));
+            }
+
             $pkl = [
                 'status'              => $penempatan->status,
                 'nama_perusahaan'     => $penempatan->instansi?->nama,
                 'alamat_instansi'     => $penempatan->instansi?->alamat,
-                'pembimbing_lapangan' => $penempatan->pic?->nama,
-                'kontak_pembimbing'   => $penempatan->pic?->no_hp,
+                'pembimbing_lapangan' => $namaPembimbingLapangan ?: null,
+                'kontak_pembimbing'   => $kontakPembimbingLapangan ?: null,
                 'tanggal_mulai'       => $penempatan->tanggal_mulai?->toDateString(),
                 'tanggal_selesai'     => $penempatan->tanggal_selesai?->toDateString(),
             ];
@@ -64,7 +89,10 @@ class ProfilController extends Controller
                 'foto_url'        => $user->foto_profil
                     ? Storage::disk('public')->url($user->foto_profil)
                     : null,
+                'kelas_id'        => $siswa->kelas_id,
                 'kelas'           => $siswa->kelas?->nama,
+                'jurusan'         => $siswa->kelas?->jurusan?->nama,
+                'kelas_options'   => $kelasOptions,
                 'siswa'           => $siswa,
                 'pkl'             => $pkl,
                 'guru_pembimbing' => $guruPembimbing,
@@ -78,6 +106,7 @@ class ProfilController extends Controller
             'nama_lengkap' => 'nullable|string|max:120',
             'no_hp'        => 'nullable|string|max:20',
             'alamat'       => 'nullable|string',
+            'kelas_id'     => ['sometimes', 'required', 'integer', Rule::exists('kelas', 'id')],
             'foto'         => 'nullable|image|max:2048',
         ]);
 
@@ -97,6 +126,7 @@ class ProfilController extends Controller
             'nama_lengkap' => $nama !== '' ? $nama : $siswa->nama_lengkap,
             'no_hp'        => $data['no_hp'] ?? $siswa->no_hp,
             'alamat'       => $data['alamat'] ?? $siswa->alamat,
+            'kelas_id'     => $data['kelas_id'] ?? $siswa->kelas_id,
         ]);
 
         if ($nama !== '') {
