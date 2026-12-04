@@ -17,13 +17,13 @@ class LaporanController extends Controller
         private readonly LaporanArsipService $arsip,
     ) {}
 
-    /** Pilihan filter (periode PKL & jurusan) beserta periode bawaan. */
+    /** Pilihan filter periode PKL dan jurusan. */
     public function filter(): JsonResponse
     {
         return $this->ok($this->laporan->filter());
     }
 
-    /** Angka ringkas untuk kartu laporan. */
+    /** Ringkasan laporan berdasarkan filter. */
     public function ringkasan(LaporanFilterRequest $request): JsonResponse
     {
         return $this->ok($this->laporan->ringkasan(
@@ -50,20 +50,24 @@ class LaporanController extends Controller
         ));
     }
 
-    /** Riwayat unduhan (arsip berkas) untuk periode & jurusan terpilih. */
+    /** Riwayat unduhan laporan. */
     public function arsip(LaporanFilterRequest $request): JsonResponse
     {
         return $this->ok([
-            'arsip' => $this->arsip->daftar($request->periodeId(), $request->jurusanKode()),
+            'arsip' => $this->arsip->daftar(
+                $request->periodeId(),
+                $request->jurusanKode(),
+            ),
         ]);
     }
 
     /**
-     * Buat berkas laporan dari database, arsipkan, lalu kembalikan isinya.
-     * Metadata arsip ada di header X-Arsip-Id.
+     * Membuat laporan dari database, menyimpan arsip,
+     * lalu mengirim berkas hasil ekspor.
      */
-    public function ekspor(LaporanEksporRequest $request): JsonResponse|Response
-    {
+    public function ekspor(
+        LaporanEksporRequest $request
+    ): JsonResponse|Response {
         $hasil = $this->arsip->buat(
             $request->validated('jenis'),
             $request->validated('format'),
@@ -84,34 +88,46 @@ class LaporanController extends Controller
         return response($hasil['isi'], 201, [
             'Content-Type' => $this->tipeKonten($arsip['format']),
             'Content-Disposition' => 'attachment; filename="'.$arsip['nama_berkas'].'"',
+            'Content-Length' => (string) strlen($hasil['isi']),
             'X-Arsip-Id' => (string) $arsip['id'],
         ]);
     }
 
-    /** Unduh ulang berkas dari arsip. */
+    /** Mengunduh ulang berkas dari arsip. */
     public function unduh(int $id): JsonResponse|Response
     {
         $arsip = $this->arsip->temukan($id);
-        $isi = $arsip ? $this->arsip->baca($arsip['path']) : null;
 
-        if ($arsip === null || $isi === null) {
+        if ($arsip === null) {
             return response()->json([
                 'success' => false,
                 'message' => 'Berkas arsip tidak ditemukan.',
             ], 404);
         }
 
+        $isi = $this->arsip->baca($arsip['path']);
+
+        if ($isi === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Berkas arsip tidak ditemukan atau sudah tidak tersedia.',
+            ], 404);
+        }
+
         return response($isi, 200, [
             'Content-Type' => $this->tipeKonten($arsip['format']),
             'Content-Disposition' => 'attachment; filename="'.$arsip['nama_berkas'].'"',
+            'Content-Length' => (string) strlen($isi),
         ]);
     }
 
     private function tipeKonten(string $format): string
     {
-        return $format === 'pdf'
-            ? 'text/html; charset=utf-8'
-            : 'application/vnd.ms-excel; charset=utf-8';
+        return match (strtolower($format)) {
+            'pdf' => 'application/pdf',
+            'xls' => 'application/vnd.ms-excel',
+            default => 'application/octet-stream',
+        };
     }
 
     /** @param array<string, mixed> $data */

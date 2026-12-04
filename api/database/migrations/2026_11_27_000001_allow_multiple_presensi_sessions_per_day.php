@@ -26,6 +26,10 @@ return new class extends Migration
             return;
         }
 
+        if (DB::getDriverName() === 'mysql' && $this->hasForeignKey('fk_sesi_pengaturan')) {
+            DB::statement('ALTER TABLE `sesi_presensi` DROP FOREIGN KEY `fk_sesi_pengaturan`');
+        }
+
         if (! $this->hasNonUniqueSettingsIndex()) {
             Schema::table(self::TABLE, function (Blueprint $table): void {
                 $table->index(['pengaturan_id'], self::SETTINGS_INDEX_NAME);
@@ -35,6 +39,14 @@ return new class extends Migration
         Schema::table(self::TABLE, function (Blueprint $table) use ($index): void {
             $table->dropUnique($index['name']);
         });
+
+        if (DB::getDriverName() === 'mysql' && ! $this->hasForeignKey('fk_sesi_pengaturan')) {
+            DB::statement(
+                'ALTER TABLE `sesi_presensi` '
+                .'ADD CONSTRAINT `fk_sesi_pengaturan` '
+                .'FOREIGN KEY (`pengaturan_id`) REFERENCES `pengaturan_presensi` (`id`)'
+            );
+        }
     }
 
     public function down(): void
@@ -91,5 +103,15 @@ return new class extends Migration
         }
 
         return false;
+    }
+
+    private function hasForeignKey(string $name): bool
+    {
+        return DB::table('information_schema.table_constraints')
+            ->where('constraint_schema', DB::raw('DATABASE()'))
+            ->where('table_name', self::TABLE)
+            ->where('constraint_name', $name)
+            ->where('constraint_type', 'FOREIGN KEY')
+            ->exists();
     }
 };

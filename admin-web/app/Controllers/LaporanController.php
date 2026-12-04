@@ -80,8 +80,16 @@ if ($status < 200 || $status >= 300) {
 $tipe = preg_replace('/[\r\n]+/', ' ', $res['headers']['content-type'] ?? 'application/octet-stream');
 header('Content-Type: ' . $tipe);
 
-// Excel diunduh sebagai berkas; "PDF" adalah halaman cetak (HTML) yang dibuka di tab baru
-if (stripos($tipe, 'text/html') === false && isset($res['headers']['content-disposition'])) {
+// PDF dibuka di tab baru untuk ditinjau; format lain tetap mengikuti respons API.
+if (stripos($tipe, 'application/pdf') !== false) {
+    $disposition = preg_replace(
+        '/[\r\n]+/',
+        ' ',
+        $res['headers']['content-disposition'] ?? 'inline'
+    );
+    $disposition = preg_replace('/^\s*attachment\b/i', 'inline', $disposition);
+    header('Content-Disposition: ' . $disposition);
+} elseif (stripos($tipe, 'text/html') === false && isset($res['headers']['content-disposition'])) {
     header('Content-Disposition: ' . preg_replace('/[\r\n]+/', ' ', $res['headers']['content-disposition']));
 }
 
