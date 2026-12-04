@@ -87,7 +87,7 @@ class JurnalController extends Controller
                     'kegiatan' => $data['kegiatan'],
                     'hasil' => $data['hasil'],
                     'kendala' => $data['kendala'] ?? null,
-                    'status' => 'menunggu',
+                    'status' => 'disetujui',
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);

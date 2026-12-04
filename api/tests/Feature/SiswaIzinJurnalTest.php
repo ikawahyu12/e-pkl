@@ -211,7 +211,7 @@ class SiswaIzinJurnalTest extends TestCase
             ]);
     }
 
-    public function test_jurnal_uses_the_authenticated_students_placement_only(): void
+    public function test_jurnal_is_auto_approved_and_uses_the_authenticated_students_placement_only(): void
     {
         $otherSiswa = $this->createStudent(2);
         $otherPlacement = $this->createPlacement($otherSiswa, 'aktif');
@@ -224,7 +224,7 @@ class SiswaIzinJurnalTest extends TestCase
 
         $this->assertDatabaseHas('jurnal', [
             'penempatan_id' => $this->penempatan->id,
-            'status' => 'menunggu',
+            'status' => 'disetujui',
         ]);
         $this->assertDatabaseMissing('jurnal', [
             'penempatan_id' => $otherPlacement->id,
