@@ -94,6 +94,11 @@ final class AdminApiClient
         return $this->request('GET', '/api/v1/admin/students/classes', null, $token);
     }
 
+    public function adminTeacherDepartments(string $token): array
+    {
+        return $this->request('GET', '/api/v1/admin/jurusan', null, $token);
+    }
+
     public function adminStudent(string $token, int $id): array
     {
         return $this->request('GET', '/api/v1/admin/students/' . $id, null, $token);

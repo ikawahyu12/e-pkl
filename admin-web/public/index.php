@@ -7,6 +7,7 @@ $adminRoot = dirname(__DIR__);
 require_once $adminRoot . '/app/Support/Csrf.php';
 require_once $adminRoot . '/app/Support/AdminApiClient.php';
 require_once $adminRoot . '/app/Support/AdminBulkAccountImport.php';
+require_once $adminRoot . '/app/Support/AdminInstansiImport.php';
 
 $scriptPath = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '/index.php');
 $publicDirectory = str_replace('\\', '/', dirname($scriptPath));
@@ -830,6 +831,196 @@ if ($requestMethod === 'POST' && is_string($masterDataAction) && in_array($maste
     exit;
 }
 
+$instansiImportAction = $_POST['action'] ?? null;
+if (
+    $requestMethod === 'POST'
+    && $routePage === 'instansi-import'
+    && $instansiImportAction === 'master-instance-import'
+) {
+    if (!AdminCsrf::verify($_POST['csrf_token'] ?? null)) {
+        http_response_code(419);
+        echo '419 - Sesi formulir tidak valid atau telah kedaluwarsa.';
+        exit;
+    }
+
+    unset($_SESSION['instansi_import_error'], $_SESSION['instansi_import_results']);
+
+    try {
+        $upload = $_FILES['instansi_file'] ?? null;
+        if (!is_array($upload) || (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            throw new InvalidArgumentException('Pilih file Excel .xlsx yang dapat diunggah.');
+        }
+        $extension = strtolower(pathinfo((string) ($upload['name'] ?? ''), PATHINFO_EXTENSION));
+        if ($extension !== 'xlsx') {
+            throw new InvalidArgumentException('Format file harus Excel .xlsx.');
+        }
+        $tmpName = $upload['tmp_name'] ?? null;
+        if (!is_string($tmpName) || !is_uploaded_file($tmpName)) {
+            throw new InvalidArgumentException('File unggahan tidak valid.');
+        }
+        if ((int) ($upload['size'] ?? 0) > AdminInstansiImport::MAX_FILE_SIZE) {
+            throw new InvalidArgumentException('Ukuran file maksimal 2 MB.');
+        }
+
+        $token = (string) ($_SESSION['admin_token'] ?? '');
+        if ($token === '') {
+            throw new RuntimeException('Sesi Admin tidak valid.');
+        }
+
+        $periodItems = [];
+        $periodPage = 1;
+        $periodLastPage = 1;
+        do {
+            $periodResult = $api->adminMasterPeriods($token, ['per_page' => 100, 'page' => $periodPage]);
+            $periodPageData = $periodResult['body']['data'] ?? null;
+            if (
+                $periodResult['status'] < 200
+                || $periodResult['status'] >= 300
+                || ($periodResult['body']['success'] ?? false) !== true
+                || !is_array($periodPageData)
+                || !is_array($periodPageData['periode_pkl'] ?? null)
+            ) {
+                throw new RuntimeException($periodResult['body']['message'] ?? 'Daftar periode PKL tidak dapat dimuat.');
+            }
+            $periodItems = array_merge($periodItems, $periodPageData['periode_pkl']);
+            $periodLastPage = max(1, (int) ($periodPageData['pagination']['last_page'] ?? 1));
+            $periodPage++;
+        } while ($periodPage <= $periodLastPage);
+
+        $periodIds = [];
+        foreach ($periodItems as $period) {
+            if (is_array($period) && (int) ($period['id'] ?? 0) > 0) {
+                $periodIds[] = (int) $period['id'];
+            }
+        }
+
+        $instanceItems = [];
+        $instancePage = 1;
+        $instanceLastPage = 1;
+        do {
+            $instanceResult = $api->adminMasterInstances($token, ['per_page' => 100, 'page' => $instancePage]);
+            $instancePageData = $instanceResult['body']['data'] ?? null;
+            if (
+                $instanceResult['status'] < 200
+                || $instanceResult['status'] >= 300
+                || ($instanceResult['body']['success'] ?? false) !== true
+                || !is_array($instancePageData)
+                || !is_array($instancePageData['instansi'] ?? null)
+            ) {
+                throw new RuntimeException($instanceResult['body']['message'] ?? 'Daftar instansi tidak dapat dimuat.');
+            }
+            $instanceItems = array_merge($instanceItems, $instancePageData['instansi']);
+            $instanceLastPage = max(1, (int) ($instancePageData['pagination']['last_page'] ?? 1));
+            $instancePage++;
+        } while ($instancePage <= $instanceLastPage);
+
+        $existingNames = [];
+        foreach ($instanceItems as $instance) {
+            if (is_array($instance) && is_string($instance['nama'] ?? null)) {
+                $existingNames[] = $instance['nama'];
+            }
+        }
+
+        $parsed = AdminInstansiImport::readTemplate($tmpName, $periodIds, $existingNames);
+        $results = [];
+        $successCount = 0;
+        foreach ($parsed['rows'] as $row) {
+            $data = $row['data'];
+            $success = false;
+            $message = '';
+            if ($row['errors'] === []) {
+                try {
+                    $payload = [
+                        'nama' => $data['nama'],
+                        'jenis' => $data['jenis'],
+                        'alamat' => $data['alamat'],
+                        'nama_penanggung_jawab' => $data['nama_penanggung_jawab'],
+                        'telepon' => $data['telepon'],
+                        'latitude' => $data['latitude'],
+                        'longitude' => $data['longitude'],
+                        'radius_geofence_meter' => (int) $data['radius_geofence_meter'],
+                    ];
+                    $createResult = $api->createAdminMasterInstance($token, $payload);
+                    $created = $createResult['status'] >= 200
+                        && $createResult['status'] < 300
+                        && ($createResult['body']['success'] ?? false) === true;
+                    if ($created) {
+                        $createdId = filter_var(
+                            $createResult['body']['data']['instansi']['id'] ?? null,
+                            FILTER_VALIDATE_INT,
+                            ['options' => ['min_range' => 1]]
+                        );
+                        if ($createdId !== false) {
+                            $quotaResult = $api->saveAdminMasterQuota(
+                                $token,
+                                $createdId,
+                                (int) $data['periode_id'],
+                                ['kuota_siswa' => (int) $data['kuota_siswa']]
+                            );
+                            $quotaCreated = $quotaResult['status'] >= 200
+                                && $quotaResult['status'] < 300
+                                && ($quotaResult['body']['success'] ?? false) === true;
+                            if ($quotaCreated) {
+                                $success = true;
+                                $successCount++;
+                                $message = 'Instansi dan kuota berhasil diimport.';
+                            } else {
+                                $quotaMessage = (string) ($quotaResult['body']['message'] ?? 'Kuota gagal disimpan.');
+                                $message = 'Instansi tersimpan, tetapi kuota gagal disimpan: ' . $quotaMessage;
+                            }
+                        } else {
+                            $message = 'Instansi tersimpan, tetapi ID Instansi tidak diterima API.';
+                        }
+                    } else {
+                        $apiErrors = $createResult['body']['errors'] ?? [];
+                        $messages = [];
+                        if (is_array($apiErrors)) {
+                            foreach ($apiErrors as $fieldErrors) {
+                                foreach ((array) $fieldErrors as $fieldError) {
+                                    if (is_string($fieldError)) {
+                                        $messages[] = $fieldError;
+                                    }
+                                }
+                            }
+                        }
+                        $message = $messages !== []
+                            ? implode(' ', array_unique($messages))
+                            : (string) ($createResult['body']['message'] ?? 'Instansi gagal disimpan.');
+                    }
+                } catch (Throwable $exception) {
+                    error_log('Admin instansi import API failed on Excel row ' . (int) $row['row_number'] . ': ' . $exception->getMessage());
+                    $message = 'Permintaan gagal karena koneksi API tidak tersedia.';
+                }
+            } else {
+                $message = implode('; ', $row['errors']);
+            }
+
+            $results[] = [
+                'row_number' => (int) $row['row_number'],
+                'nama' => (string) $data['nama'],
+                'success' => $success,
+                'message' => $message,
+            ];
+        }
+
+        $_SESSION['instansi_import_results'] = [
+            'total' => count($parsed['rows']),
+            'success' => $successCount,
+            'failed' => count($parsed['rows']) - $successCount,
+            'rows' => $results,
+        ];
+    } catch (Throwable $exception) {
+        error_log('Admin instansi import failed: ' . $exception->getMessage());
+        $_SESSION['instansi_import_error'] = $exception instanceof InvalidArgumentException
+            ? $exception->getMessage()
+            : 'File instansi tidak dapat diproses.';
+        unset($_SESSION['instansi_import_results']);
+    }
+
+    header('Location: ' . $routerUrl . '?page=instansi-import');
+    exit;
+}
+
 $bulkRole = $_GET['role'] ?? 'siswa';
 $bulkRoles = ['admin', 'siswa', 'guru'];
 $bulkAction = $_POST['action'] ?? null;
@@ -859,6 +1050,7 @@ if (
         unset($_SESSION['bulk_account_preview'], $_SESSION['bulk_account_results'], $_SESSION['bulk_account_error'], $_SESSION['bulk_account_notice']);
         try {
             $classIds = [];
+            $departmentIds = [];
             if ($bulkRole === 'siswa') {
                 $classResult = $api->adminStudentClasses((string) ($_SESSION['admin_token'] ?? ''));
                 if ($classResult['status'] < 200 || $classResult['status'] >= 300 || !is_array($classResult['body']['data'] ?? null)) {
@@ -868,6 +1060,15 @@ if (
                 $classIds = array_values(array_map(
                     static fn ($class): int => (int) ($class['id'] ?? 0),
                     $bulkClasses
+                ));
+            } elseif ($bulkRole === 'guru') {
+                $departmentResult = $api->adminTeacherDepartments((string) ($_SESSION['admin_token'] ?? ''));
+                if ($departmentResult['status'] < 200 || $departmentResult['status'] >= 300 || !is_array($departmentResult['body']['data'] ?? null)) {
+                    throw new RuntimeException($departmentResult['body']['message'] ?? 'Daftar jurusan tidak dapat dimuat untuk validasi.');
+                }
+                $departmentIds = array_values(array_map(
+                    static fn ($department): int => (int) ($department['id'] ?? 0),
+                    $departmentResult['body']['data']
                 ));
             }
 
@@ -884,9 +1085,9 @@ if (
             }
 
             if ($extension === 'xlsx') {
-                $parsed = AdminBulkAccountImport::readXlsx($upload['tmp_name'], $bulkRole, $classIds);
+                $parsed = AdminBulkAccountImport::readXlsx($upload['tmp_name'], $bulkRole, $classIds, $departmentIds ?? []);
             } elseif ($extension === 'csv') {
-                $parsed = AdminBulkAccountImport::readCsv($upload['tmp_name'], $bulkRole, $classIds);
+                $parsed = AdminBulkAccountImport::readCsv($upload['tmp_name'], $bulkRole, $classIds, $departmentIds ?? []);
             } else {
                 throw new InvalidArgumentException('Format file harus Excel .xlsx atau CSV.');
             }
@@ -934,6 +1135,7 @@ if (
             }
 
             $classIds = [];
+            $departmentIds = [];
             if ($bulkRole === 'siswa') {
                 $classResult = $api->adminStudentClasses((string) ($_SESSION['admin_token'] ?? ''));
                 if ($classResult['status'] < 200 || $classResult['status'] >= 300 || !is_array($classResult['body']['data'] ?? null)) {
@@ -942,6 +1144,15 @@ if (
                 $classIds = array_values(array_map(
                     static fn ($class): int => (int) ($class['id'] ?? 0),
                     $classResult['body']['data']
+                ));
+            } elseif ($bulkRole === 'guru') {
+                $departmentResult = $api->adminTeacherDepartments((string) ($_SESSION['admin_token'] ?? ''));
+                if ($departmentResult['status'] < 200 || $departmentResult['status'] >= 300 || !is_array($departmentResult['body']['data'] ?? null)) {
+                    throw new RuntimeException($departmentResult['body']['message'] ?? 'Daftar jurusan tidak dapat dimuat untuk validasi.');
+                }
+                $departmentIds = array_values(array_map(
+                    static fn ($department): int => (int) ($department['id'] ?? 0),
+                    $departmentResult['body']['data']
                 ));
             }
 
@@ -972,7 +1183,12 @@ if (
                 ];
             }
 
-            $preview['rows'] = AdminBulkAccountImport::validateRows($updatedRows, $bulkRole, $classIds);
+            $preview['rows'] = AdminBulkAccountImport::validateRows(
+                $updatedRows,
+                $bulkRole,
+                $classIds,
+                $departmentIds ?? []
+            );
             $preview['token'] = bin2hex(random_bytes(32));
             $preview['created_at'] = time();
             $_SESSION['bulk_account_preview'] = $preview;
@@ -1020,9 +1236,28 @@ if (
             if ($bulkRole === 'admin') {
                 $response = $api->createAdminUser($token, $payload);
             } elseif ($bulkRole === 'guru') {
+                foreach (['nip', 'jenis_kelamin', 'no_hp', 'alamat'] as $field) {
+                    $payload[$field] = ($data[$field] ?? '') !== '' ? $data[$field] : null;
+                }
+                $payload['jurusan_id'] = ($data['jurusan_id'] ?? '') !== '' ? (int) $data['jurusan_id'] : null;
+                $payload['kuota_bimbingan'] = ($data['kuota_bimbingan'] ?? '') !== ''
+                    ? (int) $data['kuota_bimbingan']
+                    : 0;
+                $payload['status_bimbingan'] = strtolower($data['status_bimbingan'] ?? '') ?: 'aktif';
                 $response = $api->createAdminTeacher($token, $payload);
             } else {
                 $payload['kelas_id'] = ($data['kelas_id'] ?? '') !== '' ? (int) $data['kelas_id'] : null;
+                foreach ([
+                    'nisn',
+                    'nis',
+                    'jenis_kelamin',
+                    'no_hp',
+                    'alamat',
+                    'nama_orang_tua',
+                    'no_hp_orang_tua',
+                ] as $field) {
+                    $payload[$field] = ($data[$field] ?? '') !== '' ? $data[$field] : null;
+                }
                 $response = $api->createAdminStudent($token, $payload);
             }
 
@@ -1843,6 +2078,70 @@ switch ($routePage) {
         require $adminRoot . '/app/Views/admin/manajemen_pkl/detail.php';
         break;
 
+    case 'instansi-import':
+        $instansiImportError = $_SESSION['instansi_import_error'] ?? null;
+        unset($_SESSION['instansi_import_error']);
+        $instansiImportResults = $_SESSION['instansi_import_results'] ?? null;
+        unset($_SESSION['instansi_import_results']);
+        require $adminRoot . '/app/Views/admin/instansi/import.php';
+        break;
+
+    case 'instansi-import-template':
+        $templatePeriods = [];
+        try {
+            $periodPage = 1;
+            $periodLastPage = 1;
+            do {
+                $periodResult = $api->adminMasterPeriods($adminApiToken, ['per_page' => 100, 'page' => $periodPage]);
+                $periodPageData = $periodResult['body']['data'] ?? null;
+                if (
+                    $periodResult['status'] < 200
+                    || $periodResult['status'] >= 300
+                    || ($periodResult['body']['success'] ?? false) !== true
+                    || !is_array($periodPageData)
+                    || !is_array($periodPageData['periode_pkl'] ?? null)
+                ) {
+                    throw new RuntimeException($periodResult['body']['message'] ?? 'Daftar periode PKL tidak dapat dimuat.');
+                }
+                $templatePeriods = array_merge($templatePeriods, $periodPageData['periode_pkl']);
+                $periodLastPage = max(1, (int) ($periodPageData['pagination']['last_page'] ?? 1));
+                $periodPage++;
+            } while ($periodPage <= $periodLastPage);
+        } catch (Throwable $exception) {
+            error_log('Instansi import template failed: ' . $exception->getMessage());
+            http_response_code(503);
+            echo 'Daftar periode PKL tidak dapat dimuat. Coba unduh template kembali setelah koneksi pulih.';
+            break;
+        }
+        if ($templatePeriods === []) {
+            http_response_code(409);
+            echo 'Periode PKL belum tersedia. Buat periode terlebih dahulu sebelum mengunduh template import instansi.';
+            break;
+        }
+
+        $base = tempnam(sys_get_temp_dir(), 'epkl-instansi-template-');
+        if ($base === false) {
+            throw new RuntimeException('File template sementara tidak dapat dibuat.');
+        }
+        unlink($base);
+        $templatePath = $base . '.xlsx';
+        try {
+            AdminInstansiImport::writeTemplate($templatePath, $templatePeriods);
+            header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+            header('Content-Disposition: attachment; filename="template-instansi-mitra.xlsx"');
+            header('Cache-Control: no-store, private');
+            header('Pragma: no-cache');
+            header('X-Content-Type-Options: nosniff');
+            if (readfile($templatePath) === false) {
+                throw new RuntimeException('File Excel template tidak dapat dikirim.');
+            }
+        } finally {
+            if (is_file($templatePath)) {
+                unlink($templatePath);
+            }
+        }
+        exit;
+
     case 'bulk-users-template':
         $templateRole = $_GET['role'] ?? 'siswa';
         if (!is_string($templateRole) || !in_array($templateRole, $bulkRoles, true)) {
@@ -1852,6 +2151,7 @@ switch ($routePage) {
         }
 
         $templateClasses = [];
+        $templateDepartments = [];
         if ($templateRole === 'siswa') {
             try {
                 $classResult = $api->adminStudentClasses($adminApiToken);
@@ -1865,6 +2165,23 @@ switch ($routePage) {
                 echo 'Daftar kelas belum tersedia untuk membuat template. Coba lagi setelah koneksi pulih.';
                 break;
             }
+        } elseif ($templateRole === 'guru') {
+            try {
+                $departmentResult = $api->adminTeacherDepartments($adminApiToken);
+                if (
+                    $departmentResult['status'] < 200
+                    || $departmentResult['status'] >= 300
+                    || !is_array($departmentResult['body']['data'] ?? null)
+                ) {
+                    throw new RuntimeException($departmentResult['body']['message'] ?? 'Daftar jurusan tidak dapat dimuat.');
+                }
+                $templateDepartments = $departmentResult['body']['data'];
+            } catch (Throwable $exception) {
+                error_log('Teacher department template reference failed: ' . $exception->getMessage());
+                http_response_code(503);
+                echo 'Daftar jurusan belum tersedia untuk membuat template. Coba lagi setelah koneksi pulih.';
+                break;
+            }
         }
 
         $temporaryBase = tempnam(sys_get_temp_dir(), 'epkl-template-');
@@ -1874,9 +2191,17 @@ switch ($routePage) {
         unlink($temporaryBase);
         $templatePath = $temporaryBase . '.xlsx';
         try {
-            AdminBulkAccountImport::writeXlsxTemplate($templatePath, $templateRole, $templateClasses);
+            AdminBulkAccountImport::writeXlsxTemplate(
+                $templatePath,
+                $templateRole,
+                $templateClasses,
+                $templateDepartments
+            );
             header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-            header('Content-Disposition: attachment; filename="template-akun-' . $templateRole . '-v2.xlsx"');
+            $templateFilename = in_array($templateRole, ['siswa', 'guru'], true)
+                ? 'template-akun-' . $templateRole . '-biodata-v3.xlsx'
+                : 'template-akun-admin-v2.xlsx';
+            header('Content-Disposition: attachment; filename="' . $templateFilename . '"');
             header('Cache-Control: no-store, private');
             header('Pragma: no-cache');
             header('X-Content-Type-Options: nosniff');

@@ -4,9 +4,18 @@
  * Admin > Data Instansi > Detail Instansi Mitra
  * Letak file: app/Views/admin/instansi/detail.php
  */
-$instance = is_array($instansi ?? null) ? $instansi : [];
+$providedInstance = $instansi ?? null;
+$instance = is_array($providedInstance) ? $providedInstance : [];
 $instanceQuotas = is_array($instance['kuota_periode'] ?? null) ? $instance['kuota_periode'] : [];
-$placements = is_array($siswaList ?? null) ? $siswaList : [];
+$providedPics = $pics ?? null;
+$pics = is_array($providedPics)
+    ? $providedPics
+    : (is_array($instance['pic_instansi'] ?? null) ? $instance['pic_instansi'] : []);
+$providedPlacements = $siswaList ?? null;
+$placements = is_array($providedPlacements) ? $providedPlacements : [];
+$adminPageError = $adminPageError ?? null;
+$adminPageSuccess = $adminPageSuccess ?? null;
+$csrfToken = $csrfToken ?? '';
 $instansi = [
     'id' => $instance['id'] ?? 0,
     'nama_instansi' => $instance['nama'] ?? '',
@@ -359,6 +368,16 @@ ob_start();
             <a href="?page=edit-mitra&id=<?= $id_instansi ?>" class="dt-btn dt-btn-edit">
                 <i class="fas fa-pen mr-2"></i>Edit Instansi
             </a>
+
+            <form method="post" action="?page=detail-mitra" class="d-inline">
+                <input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>">
+                <input type="hidden" name="action" value="master-instance-status">
+                <input type="hidden" name="instansi_id" value="<?= $id_instansi ?>">
+                <input type="hidden" name="status" value="<?= ($instansi['status'] ?? '') === 'aktif' ? 'nonaktif' : 'aktif' ?>">
+                <button class="dt-btn dt-btn-back" type="submit">
+                    <?= ($instansi['status'] ?? '') === 'aktif' ? 'Nonaktifkan' : 'Aktifkan' ?>
+                </button>
+            </form>
         </div>
     </div>
 
@@ -386,6 +405,91 @@ ob_start();
                 <?= $terisi ?> / <?= $kuota ?> Siswa
             </div>
 
+        </div>
+
+        <div class="row">
+            <div class="col-lg-6 mb-4">
+                <div class="dt-card" style="height:auto;">
+                    <h2 class="dt-sec">PIC Instansi</h2>
+                    <form method="post" action="?page=detail-mitra" class="mb-3">
+                        <input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>">
+                        <input type="hidden" name="action" value="master-pic-create">
+                        <input type="hidden" name="instansi_id" value="<?= $id_instansi ?>">
+                        <div class="form-row">
+                            <div class="form-group col-md-6">
+                                <label for="pic-nama">Nama PIC</label>
+                                <input class="form-control" id="pic-nama" name="nama" maxlength="120" required>
+                            </div>
+                            <div class="form-group col-md-6">
+                                <label for="pic-jabatan">Jabatan</label>
+                                <input class="form-control" id="pic-jabatan" name="jabatan" maxlength="100">
+                            </div>
+                            <div class="form-group col-md-6">
+                                <label for="pic-no-hp">Nomor WhatsApp</label>
+                                <input class="form-control" id="pic-no-hp" name="no_hp" maxlength="25">
+                            </div>
+                            <div class="form-group col-md-6">
+                                <label for="pic-email">Email</label>
+                                <input class="form-control" id="pic-email" name="email" type="email" maxlength="150">
+                            </div>
+                        </div>
+                        <button class="btn btn-primary btn-sm" type="submit">Tambah PIC</button>
+                    </form>
+
+                    <?php if ($pics === []): ?>
+                        <p class="text-muted mb-0">Belum ada PIC terdaftar.</p>
+                    <?php else: ?>
+                        <?php foreach ($pics as $pic): ?>
+                            <?php if (!is_array($pic)) { continue; } ?>
+                            <?php $picActive = (bool) ($pic['aktif'] ?? false); ?>
+                            <div class="d-flex justify-content-between align-items-center border-top py-2">
+                                <div>
+                                    <strong><?= $val($pic['nama'] ?? '') ?></strong>
+                                    <div class="small text-muted">
+                                        <?= $val($pic['jabatan'] ?? '') ?>
+                                        <?php if (($pic['no_hp'] ?? '') !== ''): ?> · <?= $val($pic['no_hp']) ?><?php endif; ?>
+                                        <?php if (($pic['email'] ?? '') !== ''): ?> · <?= $val($pic['email']) ?><?php endif; ?>
+                                    </div>
+                                </div>
+                                <form method="post" action="?page=detail-mitra" class="ml-2">
+                                    <input type="hidden" name="csrf_token" value="<?= $e($csrfToken) ?>">
+                                    <input type="hidden" name="action" value="master-pic-status">
+                                    <input type="hidden" name="instansi_id" value="<?= $id_instansi ?>">
+                                    <input type="hidden" name="pic_id" value="<?= (int) ($pic['id'] ?? 0) ?>">
+                                    <input type="hidden" name="aktif" value="<?= $picActive ? '0' : '1' ?>">
+                                    <button class="btn btn-sm <?= $picActive ? 'btn-outline-secondary' : 'btn-outline-success' ?>" type="submit">
+                                        <?= $picActive ? 'Nonaktifkan' : 'Aktifkan' ?>
+                                    </button>
+                                </form>
+                            </div>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </div>
+            </div>
+
+            <div class="col-lg-6 mb-4">
+                <div class="dt-card" style="height:auto;">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <h2 class="dt-sec mb-0">Kuota Periode PKL</h2>
+                        <a class="btn btn-sm btn-outline-primary" href="?page=kuota-instansi&amp;instansi_id=<?= $id_instansi ?>">Kelola Kuota</a>
+                    </div>
+                    <?php if ($instanceQuotas === []): ?>
+                        <p class="text-muted mb-0">Belum ada kuota periode yang diatur.</p>
+                    <?php else: ?>
+                        <?php foreach ($instanceQuotas as $quotaRow): ?>
+                            <?php if (!is_array($quotaRow)) { continue; } ?>
+                            <?php
+                            $period = is_array($quotaRow['periode'] ?? null) ? $quotaRow['periode'] : [];
+                            $quotaValue = $quotaRow['kuota_siswa'] ?? null;
+                            ?>
+                            <div class="dt-row">
+                                <div class="k"><?= $val($period['nama'] ?? 'Periode PKL') ?></div>
+                                <div class="v"><?= $quotaValue === null ? 'Tanpa batas' : $val($quotaValue) . ' siswa' ?></div>
+                            </div>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </div>
+            </div>
         </div>
     </div>
 

@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\GuruAuthService;
 use App\Services\SiswaAuthService;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -54,6 +55,13 @@ class AdminStudentTeacherManagementTest extends TestCase
         Schema::create('kelas', function (Blueprint $table): void {
             $table->id();
             $table->string('nama');
+            $table->unsignedBigInteger('jurusan_id')->nullable();
+        });
+
+        Schema::create('jurusan', function (Blueprint $table): void {
+            $table->id();
+            $table->string('kode');
+            $table->string('nama');
         });
 
         Schema::create('siswa', function (Blueprint $table): void {
@@ -78,7 +86,13 @@ class AdminStudentTeacherManagementTest extends TestCase
             $table->unsignedBigInteger('user_id')->nullable()->unique();
             $table->string('nip')->unique();
             $table->string('nama_lengkap', 120);
+            $table->string('jenis_kelamin')->nullable();
+            $table->string('no_hp')->nullable();
+            $table->text('alamat')->nullable();
+            $table->string('mata_pelajaran', 100)->nullable();
+            $table->unsignedBigInteger('jurusan_id')->nullable();
             $table->string('status_bimbingan')->default('aktif');
+            $table->unsignedSmallInteger('kuota_bimbingan')->default(15);
             $table->timestamps();
         });
 
@@ -150,7 +164,7 @@ class AdminStudentTeacherManagementTest extends TestCase
     public function test_admin_can_create_list_update_and_delete_student_accounts(): void
     {
         $admin = $this->createUser('admin', 'root-admin');
-        $classId = \DB::table('kelas')->insertGetId(['nama' => 'XII RPL 1']);
+        $classId = DB::table('kelas')->insertGetId(['nama' => 'XII RPL 1']);
         $this->actingAs($admin, 'sanctum');
 
         $created = $this->postJson('/api/v1/admin/students', [
@@ -215,11 +229,11 @@ class AdminStudentTeacherManagementTest extends TestCase
         $this->assertDatabaseHas('users', ['id' => $studentId, 'status' => 'aktif']);
         $this->assertTrue(Hash::check('Pass1234', $studentUser->fresh()->password_hash));
         $studentUser->createToken('student-delete-test');
-        $studentProfileId = \DB::table('siswa')->where('user_id', $studentId)->value('id');
-        $placementId = \DB::table('penempatan_pkl')->insertGetId([
+        $studentProfileId = DB::table('siswa')->where('user_id', $studentId)->value('id');
+        $placementId = DB::table('penempatan_pkl')->insertGetId([
             'siswa_id' => $studentProfileId,
         ]);
-        $documentId = \DB::table('dokumen_siswa')->insertGetId([
+        $documentId = DB::table('dokumen_siswa')->insertGetId([
             'siswa_id' => $studentProfileId,
             'nama_file' => 'dokumen-siswa.pdf',
         ]);
@@ -277,6 +291,26 @@ class AdminStudentTeacherManagementTest extends TestCase
             ->assertJsonValidationErrors('email');
     }
 
+    public function test_student_class_reference_includes_the_related_jurusan(): void
+    {
+        $admin = $this->createUser('admin', 'student-class-reference-admin');
+        $departmentId = DB::table('jurusan')->insertGetId([
+        'kode' => 'RPL',
+        'nama' => 'Rekayasa Perangkat Lunak',
+        ]);
+        $classId = DB::table('kelas')->insertGetId([
+        'nama' => 'XII RPL 1',
+        'jurusan_id' => $departmentId,
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+        ->getJson('/api/v1/admin/students/classes')
+        ->assertOk()
+        ->assertJsonPath('data.0.id', $classId)
+        ->assertJsonPath('data.0.jurusan.kode', 'RPL')
+        ->assertJsonPath('data.0.jurusan.nama', 'Rekayasa Perangkat Lunak');
+    }
+
     public function test_new_inactive_student_account_has_a_nonactive_profile(): void
     {
         $admin = $this->createUser('admin', 'create-inactive-student-admin');
@@ -293,6 +327,52 @@ class AdminStudentTeacherManagementTest extends TestCase
         $userId = (int) $response->json('data.id');
         $this->assertDatabaseHas('users', ['id' => $userId, 'status' => 'nonaktif']);
         $this->assertDatabaseHas('siswa', ['user_id' => $userId, 'status_siswa' => 'nonaktif']);
+    }
+
+    public function test_admin_can_create_student_profile_without_initial_password(): void
+    {
+        $admin = $this->createUser('admin', 'create-student-no-password-admin');
+        $departmentId = DB::table('jurusan')->insertGetId([
+            'kode' => 'TKJ',
+            'nama' => 'Teknik Komputer dan Jaringan',
+        ]);
+        $classId = DB::table('kelas')->insertGetId([
+            'nama' => 'XII TKJ 1',
+            'jurusan_id' => $departmentId,
+        ]);
+        $this->actingAs($admin, 'sanctum');
+
+        $response = $this->postJson('/api/v1/admin/students', [
+            'nama' => 'Siswa Tanpa Password Form',
+            'username' => 'student-no-pass',
+            'nisn' => '1234567890123456',
+            'nis' => 'NIS-1001',
+            'email' => 'student-no-password@example.test',
+            'kelas_id' => $classId,
+            'jenis_kelamin' => 'L',
+            'no_hp' => '08123456789',
+            'alamat' => 'Alamat siswa',
+            'nama_orang_tua' => 'Nama wali',
+            'no_hp_orang_tua' => '081398765432',
+            'status' => 'aktif',
+        ])->assertCreated();
+
+        $userId = (int) $response->json('data.id');
+        $user = User::query()->findOrFail($userId);
+        $this->assertNotSame('', $user->password_hash);
+        $this->assertTrue($user->wajib_ganti_password);
+        $this->assertDatabaseHas('siswa', [
+            'user_id' => $userId,
+            'nisn' => '1234567890123456',
+            'nis' => 'NIS-1001',
+            'nama_lengkap' => 'Siswa Tanpa Password Form',
+            'kelas_id' => $classId,
+            'jenis_kelamin' => 'L',
+            'no_hp' => '08123456789',
+            'alamat' => 'Alamat siswa',
+            'nama_orang_tua' => 'Nama wali',
+            'no_hp_orang_tua' => '081398765432',
+        ]);
     }
 
     public function test_student_update_sends_status_changes_through_account_status_service(): void
@@ -478,13 +558,24 @@ class AdminStudentTeacherManagementTest extends TestCase
     public function test_admin_can_create_list_update_and_delete_teacher_accounts(): void
     {
         $admin = $this->createUser('admin', 'root-admin');
+        $departmentId = DB::table('jurusan')->insertGetId([
+            'kode' => 'RPL',
+            'nama' => 'Rekayasa Perangkat Lunak',
+        ]);
         $this->actingAs($admin, 'sanctum');
 
         $created = $this->postJson('/api/v1/admin/teachers', [
             'nama' => 'Guru Baru',
             'username' => '19870001',
+            'nip' => 'NIP-19870001',
             'email' => 'guru.baru@example.test',
             'password' => 'password-guru-aman',
+            'jenis_kelamin' => 'P',
+            'no_hp' => '08123456789',
+            'alamat' => 'Alamat guru',
+            'jurusan_id' => $departmentId,
+            'kuota_bimbingan' => 12,
+            'status_bimbingan' => 'aktif',
             'status' => 'Aktif',
         ])->assertCreated()
             ->assertJsonPath('data.nama', 'Guru Baru')
@@ -496,6 +587,17 @@ class AdminStudentTeacherManagementTest extends TestCase
         $teacherUser = User::query()->findOrFail($teacherId);
         $this->assertSame('guru', $teacherUser->role->nama);
         $this->assertTrue(Hash::check('password-guru-aman', $teacherUser->password_hash));
+        $this->assertDatabaseHas('guru', [
+            'user_id' => $teacherId,
+            'nip' => 'NIP-19870001',
+            'nama_lengkap' => 'Guru Baru',
+            'jenis_kelamin' => 'P',
+            'no_hp' => '08123456789',
+            'alamat' => 'Alamat guru',
+            'jurusan_id' => $departmentId,
+            'kuota_bimbingan' => 12,
+            'status_bimbingan' => 'aktif',
+        ]);
 
         $this->getJson('/api/v1/admin/teachers?search=19870001')
             ->assertOk()
@@ -514,11 +616,11 @@ class AdminStudentTeacherManagementTest extends TestCase
 
         $this->assertDatabaseHas('users', ['id' => $teacherId, 'status' => 'aktif']);
         $teacherUser->createToken('teacher-delete-test');
-        $teacherProfileId = \DB::table('guru')->where('user_id', $teacherId)->value('id');
-        $placementId = \DB::table('penempatan_pkl')->insertGetId([
+        $teacherProfileId = DB::table('guru')->where('user_id', $teacherId)->value('id');
+        $placementId = DB::table('penempatan_pkl')->insertGetId([
             'guru_id' => $teacherProfileId,
         ]);
-        $journalId = \DB::table('jurnal')->insertGetId([
+        $journalId = DB::table('jurnal')->insertGetId([
             'guru_id' => $teacherProfileId,
             'judul' => 'Riwayat bimbingan',
         ]);
@@ -578,12 +680,12 @@ class AdminStudentTeacherManagementTest extends TestCase
         $student->createToken('active-student-delete');
         $teacher->createToken('active-teacher-delete');
 
-        $studentProfileId = \DB::table('siswa')->where('user_id', $student->id)->value('id');
-        $teacherProfileId = \DB::table('guru')->where('user_id', $teacher->id)->value('id');
-        $studentHistoryId = \DB::table('penempatan_pkl')->insertGetId([
+        $studentProfileId = DB::table('siswa')->where('user_id', $student->id)->value('id');
+        $teacherProfileId = DB::table('guru')->where('user_id', $teacher->id)->value('id');
+        $studentHistoryId = DB::table('penempatan_pkl')->insertGetId([
             'siswa_id' => $studentProfileId,
         ]);
-        $teacherHistoryId = \DB::table('penempatan_pkl')->insertGetId([
+        $teacherHistoryId = DB::table('penempatan_pkl')->insertGetId([
             'guru_id' => $teacherProfileId,
         ]);
 
@@ -866,7 +968,7 @@ class AdminStudentTeacherManagementTest extends TestCase
         $placementB = $this->createPlacement($studentB, 'belum_mulai', $teacher);
         $teacherToken = $teacher->createToken('teacher-before-failed-deactivation')->accessToken;
 
-        \DB::unprepared(
+        DB::unprepared(
             'CREATE TRIGGER fail_second_teacher_history_insert '
                 .'BEFORE INSERT ON riwayat_pergantian_guru '
                 .'FOR EACH ROW WHEN NEW.penempatan_id = '.$placementB.' '
@@ -892,7 +994,7 @@ class AdminStudentTeacherManagementTest extends TestCase
                 ])
                 ->assertInternalServerError();
         } finally {
-            \DB::unprepared('DROP TRIGGER IF EXISTS fail_second_teacher_history_insert');
+            DB::unprepared('DROP TRIGGER IF EXISTS fail_second_teacher_history_insert');
         }
 
         $this->assertDatabaseHas('users', ['id' => $teacher->id, 'status' => 'aktif']);
@@ -1018,7 +1120,7 @@ class AdminStudentTeacherManagementTest extends TestCase
     public function test_successful_student_and_teacher_logins_record_last_login(): void
     {
         $student = $this->createUser('siswa', 'student-user');
-        \DB::table('siswa')->insert([
+        DB::table('siswa')->insert([
             'user_id' => $student->id,
             'nisn' => '1234567890',
             'nis' => '12345',
@@ -1028,7 +1130,7 @@ class AdminStudentTeacherManagementTest extends TestCase
         ]);
 
         $teacher = $this->createUser('guru', 'teacher-user');
-        \DB::table('guru')->insert([
+        DB::table('guru')->insert([
             'user_id' => $teacher->id,
             'nip' => '19870001',
             'nama_lengkap' => 'Guru Uji',
@@ -1121,17 +1223,17 @@ class AdminStudentTeacherManagementTest extends TestCase
     private function createPlacement(User $student, string $status, ?User $teacher = null): int
     {
         $teacher ??= $this->createTeacherAccount('placement-teacher-'.uniqid());
-        $studentProfileId = (int) \DB::table('siswa')->where('user_id', $student->id)->value('id');
-        $teacherProfileId = (int) \DB::table('guru')->where('user_id', $teacher->id)->value('id');
-        $instanceId = \DB::table('instansi')->insertGetId(['nama' => 'Instansi Uji', 'status' => 'aktif']);
-        $periodId = \DB::table('periode_pkl')->insertGetId([
+        $studentProfileId = (int) DB::table('siswa')->where('user_id', $student->id)->value('id');
+        $teacherProfileId = (int) DB::table('guru')->where('user_id', $teacher->id)->value('id');
+        $instanceId = DB::table('instansi')->insertGetId(['nama' => 'Instansi Uji', 'status' => 'aktif']);
+        $periodId = DB::table('periode_pkl')->insertGetId([
             'nama' => 'Periode Aktif',
             'tanggal_mulai' => '2026-10-01',
             'tanggal_selesai' => '2026-12-31',
             'status' => 'berjalan',
         ]);
 
-        return \DB::table('penempatan_pkl')->insertGetId([
+        return DB::table('penempatan_pkl')->insertGetId([
             'siswa_id' => $studentProfileId,
             'guru_id' => $teacherProfileId,
             'instansi_id' => $instanceId,

@@ -9,7 +9,6 @@ $pageTitle    = 'Data Siswa PKL';
 $pageSubtitle = 'Kelola data siswa dan alokasi tempat PKL.';
 
 $pageHeaderActions = '
-    <a href="#" class="btn btn-sm sl-btn-export mr-2"><i class="fas fa-download mr-2"></i>Export Data</a>
     <a href="?page=create" class="btn btn-sm sl-btn-add"><i class="fas fa-plus mr-2"></i>Tambah Siswa</a>';
 
 $scriptDir    = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');

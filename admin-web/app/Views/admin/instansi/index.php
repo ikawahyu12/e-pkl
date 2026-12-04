@@ -7,12 +7,16 @@ $pageTitle    = 'Data Instansi Mitra';
 $pageSubtitle = 'Kelola data instansi/perusahaan mitra dan kuota penempatan PKL.';
 
 $pageHeaderActions = '
-    <button type="button" class="btn btn-sm sl-btn-export mr-2"><i class="fas fa-download mr-2"></i>Export Data</button>
+    <a href="?page=instansi-import" class="btn btn-sm btn-outline-success mr-2"><i class="fas fa-file-excel mr-2"></i>Import Data</a>
     <a href="?page=create-mitra" class="btn btn-sm sl-btn-add"><i class="fas fa-plus mr-2"></i>Tambah Instansi</a>';
 
 $scriptDir    = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
 $assetBaseUrl = $scriptDir . '/assets';
 $e            = static fn($v): string => htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$mitraList = $mitraList ?? null;
+$jenisList = $jenisList ?? null;
+$adminPageError = $adminPageError ?? null;
+$adminPageSuccess = $adminPageSuccess ?? null;
 $mitraList = is_array($mitraList ?? null) ? $mitraList : [];
 $jenisList = is_array($jenisList ?? null) ? $jenisList : [];
 $totalMitra = max(0, (int) ($totalMitra ?? 0));
@@ -77,7 +81,6 @@ ob_start();
     .sl-modal .sl-ringkas div span:first-child { color: #64748b; }
     .sl-modal .sl-ringkas div span:last-child { font-weight: 600; text-align: right; }
     .sl-modal .sl-warn { background: #fffbeb; border: 1px solid #fde68a; color: #b45309; border-radius: 10px; padding: .6rem .85rem; font-size: .76rem; }
-
 </style>
 
 <div class="mitra-list">

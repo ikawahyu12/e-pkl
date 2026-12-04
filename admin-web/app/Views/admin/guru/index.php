@@ -7,7 +7,6 @@ $pageTitle    = 'Data Guru Pembimbing';
 $pageSubtitle = 'Kelola data guru pembimbing dan alokasi kuota bimbingan PKL.';
 
 $pageHeaderActions = '
-    <button type="button" class="btn btn-sm sl-btn-export mr-2"><i class="fas fa-download mr-2"></i>Export Data</button>
     <a href="?page=create-data-guru" class="btn btn-sm sl-btn-add"><i class="fas fa-plus mr-2"></i>Tambah Guru</a>';
 
 $scriptDir    = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');

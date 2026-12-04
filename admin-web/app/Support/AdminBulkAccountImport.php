@@ -22,19 +22,33 @@ final class AdminBulkAccountImport
                 'status' => 'Status (aktif/nonaktif/ditangguhkan)',
             ],
             'siswa' => [
-                'nama' => 'Nama Lengkap',
-                'username' => 'Username / NISN',
+                'nama' => 'Nama Lengkap Siswa',
+                'username' => 'Username Akun',
                 'email' => 'Email Pemulihan',
                 'password' => 'Password Awal',
-                'kelas_id' => 'ID Kelas',
-                'status' => 'Status (aktif/nonaktif)',
+                'nisn' => 'NISN',
+                'nis' => 'NIS',
+                'kelas_id' => 'ID Kelas (Kelas & Jurusan)',
+                'jenis_kelamin' => 'Jenis Kelamin (L/P)',
+                'no_hp' => 'No. Kontak Siswa',
+                'alamat' => 'Alamat Lengkap Siswa',
+                'nama_orang_tua' => 'Nama Orang Tua/Wali',
+                'no_hp_orang_tua' => 'No. Telepon Orang Tua/Wali',
+                'status' => 'Status Siswa/Akun (aktif/nonaktif)',
             ],
             'guru' => [
-                'nama' => 'Nama Lengkap',
-                'username' => 'Username / NIP',
+                'nama' => 'Nama Lengkap & Gelar',
+                'nip' => 'NIP/NUPTK',
+                'username' => 'Username Akun',
                 'email' => 'Email Pemulihan',
                 'password' => 'Password Awal',
-                'status' => 'Status (aktif/nonaktif)',
+                'jenis_kelamin' => 'Jenis Kelamin (L/P)',
+                'no_hp' => 'No. Kontak Guru',
+                'alamat' => 'Alamat Guru',
+                'jurusan_id' => 'ID Jurusan',
+                'kuota_bimbingan' => 'Kuota Bimbingan (siswa)',
+                'status_bimbingan' => 'Status Bimbingan (aktif/nonaktif)',
+                'status' => 'Status Akun (aktif/nonaktif)',
             ],
         ];
 
@@ -45,27 +59,50 @@ final class AdminBulkAccountImport
         return $labels[$role];
     }
 
-    public static function writeXlsxTemplate(string $path, string $role, array $classes = []): void
+    private static function dataSheetName(string $role): string
+    {
+        return [
+            'admin' => 'Data Akun',
+            'siswa' => 'Data Siswa + Akun',
+            'guru' => 'Data Guru + Akun',
+        ][$role];
+    }
+
+    public static function writeXlsxTemplate(
+        string $path,
+        string $role,
+        array $classes = [],
+        array $departments = []
+    ): void
     {
         $labels = self::columnLabels($role);
         $classes = $role === 'siswa' ? $classes : [];
-        $sheetNames = $role === 'siswa'
-            ? ['Petunjuk', 'Data Akun', 'Referensi Kelas']
-            : ['Petunjuk', 'Data Akun'];
+        $departments = $role === 'guru' ? $departments : [];
+        $dataSheetName = self::dataSheetName($role);
+        $hasReferenceSheet = in_array($role, ['siswa', 'guru'], true);
+        $referenceSheetName = $role === 'siswa' ? 'Referensi Kelas' : 'Referensi Jurusan';
+        $sheetNames = $hasReferenceSheet
+            ? ['Petunjuk', $dataSheetName, 'Referensi Kelas']
+            : ['Petunjuk', $dataSheetName];
+        if ($role === 'guru') {
+            $sheetNames[2] = $referenceSheetName;
+        }
         $files = [
-            '[Content_Types].xml' => self::contentTypesXml($role === 'siswa'),
+            '[Content_Types].xml' => self::contentTypesXml($hasReferenceSheet),
             '_rels/.rels' => self::rootRelationshipsXml(),
             'xl/workbook.xml' => self::workbookXml($sheetNames),
             'xl/_rels/workbook.xml.rels' => self::workbookRelationshipsXml(count($sheetNames)),
             'xl/styles.xml' => self::stylesXml(),
             'xl/theme/theme1.xml' => self::themeXml(),
-            'xl/worksheets/sheet1.xml' => self::instructionsSheetXml($role, $labels, $role === 'siswa'),
+            'xl/worksheets/sheet1.xml' => self::instructionsSheetXml($role, $labels, $hasReferenceSheet),
             'xl/worksheets/sheet2.xml' => self::dataSheetXml($labels),
             'xl/worksheets/_rels/sheet2.xml.rels' => self::dataSheetRelationshipsXml(),
             'xl/tables/table1.xml' => self::tableXml($labels),
         ];
         if ($role === 'siswa') {
             $files['xl/worksheets/sheet3.xml'] = self::classReferenceSheetXml($classes);
+        } elseif ($role === 'guru') {
+            $files['xl/worksheets/sheet3.xml'] = self::departmentReferenceSheetXml($departments);
         }
 
         self::writeZipArchive($path, $files);
@@ -74,9 +111,15 @@ final class AdminBulkAccountImport
     /**
      * @return array{headers: array<int, string>, rows: array<int, array{row_number: int, data: array<string, string>, errors: array<int, string>}>, errors: array<int, string>}
      */
-    public static function readXlsx(string $path, string $role, array $classIds = []): array
+    public static function readXlsx(
+        string $path,
+        string $role,
+        array $classIds = [],
+        array $departmentIds = []
+    ): array
     {
         $labels = self::columnLabels($role);
+        $dataSheetName = self::dataSheetName($role);
         if (!is_file($path) || filesize($path) === false || filesize($path) > self::MAX_FILE_SIZE) {
             throw new InvalidArgumentException('Ukuran file maksimal 2 MB.');
         }
@@ -88,14 +131,14 @@ final class AdminBulkAccountImport
             $workbook->registerXPathNamespace('r', self::XLSX_REL_NS);
             $dataSheetRelationshipId = null;
             foreach ($workbook->xpath('//x:sheets/x:sheet') ?: [] as $sheet) {
-                if ((string) $sheet['name'] === 'Data Akun') {
+                if ((string) $sheet['name'] === $dataSheetName) {
                     $attributes = $sheet->attributes(self::XLSX_REL_NS);
                     $dataSheetRelationshipId = (string) ($attributes['id'] ?? '');
                     break;
                 }
             }
             if ($dataSheetRelationshipId === null || $dataSheetRelationshipId === '') {
-                throw new InvalidArgumentException('Lembar "Data Akun" tidak ditemukan di file Excel.');
+                throw new InvalidArgumentException('Lembar "' . $dataSheetName . '" tidak ditemukan di file Excel.');
             }
 
             $relationships = self::parseXml(self::readXlsxEntry($archive, 'xl/_rels/workbook.xml.rels'));
@@ -108,7 +151,7 @@ final class AdminBulkAccountImport
                 }
             }
             if (!is_string($sheetTarget) || !preg_match('~^(?:/xl/)?worksheets/sheet[0-9]+\.xml$~', $sheetTarget)) {
-                throw new InvalidArgumentException('Referensi lembar Data Akun di file Excel tidak valid.');
+                throw new InvalidArgumentException('Referensi lembar ' . $dataSheetName . ' di file Excel tidak valid.');
             }
             $sheetPath = str_starts_with($sheetTarget, '/xl/')
                 ? substr($sheetTarget, 1)
@@ -156,14 +199,14 @@ final class AdminBulkAccountImport
                     $actualLabels[] = trim((string) ($values[$column] ?? ''));
                 }
                 if ($actualLabels !== $expectedLabels || count($values) > count($expectedLabels)) {
-                    throw new InvalidArgumentException('Header kolom pada lembar "Data Akun" tidak sesuai template role ini.');
+                    throw new InvalidArgumentException('Header kolom pada lembar "' . $dataSheetName . '" tidak sesuai template role ini.');
                 }
                 $headerKeys = array_keys($labels);
                 continue;
             }
 
             if ($headerKeys === []) {
-                throw new InvalidArgumentException('Header lembar "Data Akun" tidak ditemukan pada baris pertama.');
+                throw new InvalidArgumentException('Header lembar "' . $dataSheetName . '" tidak ditemukan pada baris pertama.');
             }
             if (count($rows) >= self::MAX_ROWS) {
                 throw new InvalidArgumentException('Maksimal ' . self::MAX_ROWS . ' akun dapat diproses sekaligus.');
@@ -186,16 +229,22 @@ final class AdminBulkAccountImport
             $rows[] = [
                 'row_number' => $rowNumber,
                 'data' => $data,
-                'errors' => array_merge($errors, self::validateRow($data, $role, $classIds)),
+                'errors' => array_merge($errors, self::validateRow($data, $role, $classIds, $departmentIds)),
             ];
         }
 
         if ($rows === []) {
-            throw new InvalidArgumentException('Tambahkan minimal satu baris akun pada lembar "Data Akun".');
+            throw new InvalidArgumentException('Tambahkan minimal satu baris akun pada lembar "' . $dataSheetName . '".');
         }
 
         self::markDuplicates($rows, 'username', 'Username');
         self::markDuplicates($rows, 'email', 'Email');
+        if ($role === 'siswa') {
+            self::markDuplicates($rows, 'nisn', 'NISN');
+            self::markDuplicates($rows, 'nis', 'NIS');
+        } elseif ($role === 'guru') {
+            self::markDuplicates($rows, 'nip', 'NIP');
+        }
 
         return ['headers' => array_keys($labels), 'rows' => $rows, 'errors' => []];
     }
@@ -203,7 +252,12 @@ final class AdminBulkAccountImport
     /**
      * @return array{headers: array<int, string>, rows: array<int, array{row_number: int, data: array<string, string>, errors: array<int, string>}>, errors: array<int, string>}
      */
-    public static function readCsv(string $path, string $role, array $classIds = []): array
+    public static function readCsv(
+        string $path,
+        string $role,
+        array $classIds = [],
+        array $departmentIds = []
+    ): array
     {
         $headersByRole = self::headersByRole();
         if (!isset($headersByRole[$role])) {
@@ -259,7 +313,7 @@ final class AdminBulkAccountImport
                     'row_number' => $rowNumber,
                     'data' => $data,
                     'errors' => array_merge(
-                        self::validateRow($data, $role, $classIds),
+                        self::validateRow($data, $role, $classIds, $departmentIds),
                         count($values) > count($expectedHeaders)
                             ? ['Jumlah kolom pada baris tidak sesuai template.']
                             : []
@@ -276,6 +330,12 @@ final class AdminBulkAccountImport
 
         self::markDuplicates($rows, 'username', 'Username');
         self::markDuplicates($rows, 'email', 'Email');
+        if ($role === 'siswa') {
+            self::markDuplicates($rows, 'nisn', 'NISN');
+            self::markDuplicates($rows, 'nis', 'NIS');
+        } elseif ($role === 'guru') {
+            self::markDuplicates($rows, 'nip', 'NIP');
+        }
 
         return [
             'headers' => $expectedHeaders,
@@ -291,8 +351,14 @@ final class AdminBulkAccountImport
     {
         return [
             'admin' => ['nama', 'username', 'email', 'password', 'status'],
-            'siswa' => ['nama', 'username', 'email', 'password', 'kelas_id', 'status'],
-            'guru' => ['nama', 'username', 'email', 'password', 'status'],
+            'siswa' => [
+                'nama', 'username', 'email', 'password', 'nisn', 'nis', 'kelas_id',
+                'jenis_kelamin', 'no_hp', 'alamat', 'nama_orang_tua', 'no_hp_orang_tua', 'status',
+            ],
+            'guru' => [
+                'nama', 'nip', 'username', 'email', 'password', 'jenis_kelamin', 'no_hp',
+                'alamat', 'jurusan_id', 'kuota_bimbingan', 'status_bimbingan', 'status',
+            ],
         ];
     }
 
@@ -300,7 +366,12 @@ final class AdminBulkAccountImport
      * @param array<int, array{row_number: int, data: array<string, string>, errors?: array<int, string>}> $rows
      * @return array<int, array{row_number: int, data: array<string, string>, errors: array<int, string>}>
      */
-    public static function validateRows(array $rows, string $role, array $classIds = []): array
+    public static function validateRows(
+        array $rows,
+        string $role,
+        array $classIds = [],
+        array $departmentIds = []
+    ): array
     {
         self::columnLabels($role);
         foreach ($rows as $index => $row) {
@@ -308,11 +379,17 @@ final class AdminBulkAccountImport
             if (!is_array($data)) {
                 throw new InvalidArgumentException('Data baris pratinjau tidak valid.');
             }
-            $rows[$index]['errors'] = self::validateRow($data, $role, $classIds);
+            $rows[$index]['errors'] = self::validateRow($data, $role, $classIds, $departmentIds);
         }
 
         self::markDuplicates($rows, 'username', 'Username');
         self::markDuplicates($rows, 'email', 'Email');
+        if ($role === 'siswa') {
+            self::markDuplicates($rows, 'nisn', 'NISN');
+            self::markDuplicates($rows, 'nis', 'NIS');
+        } elseif ($role === 'guru') {
+            self::markDuplicates($rows, 'nip', 'NIP');
+        }
 
         return $rows;
     }
@@ -425,23 +502,32 @@ final class AdminBulkAccountImport
     private static function instructionsSheetXml(string $role, array $labels, bool $hasClassSheet): string
     {
         $roleLabel = ['admin' => 'Administrator', 'siswa' => 'Siswa', 'guru' => 'Guru'][$role];
+        $dataSheetName = self::dataSheetName($role);
         $rows = [
             ['Template Pembuatan Akun Massal - ' . $roleLabel],
             [],
             ['LANGKAH', 'PETUNJUK'],
-            ['1', 'Isi data pada lembar Data Akun, satu akun untuk setiap baris. Jangan mengubah judul kolom.'],
-            ['2', 'Kolom bertanda opsional boleh dikosongkan. Kolom lainnya harus diisi.'],
+            ['1', 'Isi seluruh data akun dan biodata pada lembar ' . $dataSheetName . ', satu akun untuk setiap baris. Jangan mengubah judul kolom.'],
+            ['2', 'Kolom yang tidak diwajibkan oleh form boleh dikosongkan. Kolom lainnya harus diisi.'],
             ['3', 'Password awal minimal 8 karakter dan wajib dibagikan dengan aman kepada pemilik akun.'],
             ['4', 'Simpan buku kerja dalam format .xlsx, lalu unggah file tersebut pada halaman pembuatan akun massal.'],
             ['5', 'Periksa pratinjau dan perbaiki semua baris yang ditandai sebelum menekan tombol Generate.'],
         ];
         if ($role === 'admin') {
             $rows[] = ['6', 'Status yang diperbolehkan: aktif, nonaktif, atau ditangguhkan.'];
+        } elseif ($role === 'siswa') {
+            $rows[] = ['6', 'Gunakan nilai L atau P untuk Jenis Kelamin. ID Kelas beserta jurusannya tersedia pada lembar Referensi Kelas.'];
+            $rows[] = ['7', 'NISN, NIS, dan nomor telepon sebaiknya diisi sebagai teks agar angka nol di depan tidak hilang.'];
         } else {
-            $rows[] = ['6', 'Status yang diperbolehkan: aktif atau nonaktif. Email pemulihan wajib diisi.'];
+            $rows[] = ['6', 'Status akun dan status bimbingan: aktif atau nonaktif. Gunakan nilai L atau P untuk Jenis Kelamin.'];
+            $rows[] = ['7', 'ID Jurusan tersedia pada lembar Referensi Jurusan. NIP dan nomor telepon sebaiknya diisi sebagai teks.'];
         }
         if ($hasClassSheet) {
-            $rows[] = ['7', 'Isi kolom ID Kelas menggunakan daftar ID pada lembar Referensi Kelas.'];
+            if ($role === 'siswa') {
+                $rows[] = ['8', 'Email pemulihan wajib diisi. Isi ID Kelas menggunakan daftar pada lembar Referensi Kelas.'];
+            } else {
+                $rows[] = ['8', 'Email pemulihan wajib diisi.'];
+            }
         }
         $rows[] = [];
         $rows[] = ['KOLOM', 'KETERANGAN'];
@@ -455,7 +541,18 @@ final class AdminBulkAccountImport
                 },
                 'email' => $role === 'admin' ? 'Email pemulihan; boleh dikosongkan.' : 'Email aktif untuk pemulihan kata sandi.',
                 'password' => 'Password awal, minimal 8 karakter.',
-                'kelas_id' => 'Nomor ID kelas dari lembar Referensi Kelas.',
+                'kelas_id' => 'Nomor ID kelas dari lembar Referensi Kelas; jurusan mengikuti kelas yang dipilih.',
+                'jurusan_id' => 'Nomor ID jurusan dari lembar Referensi Jurusan; opsional.',
+                'nisn' => 'NISN unik siswa; wajib.',
+                'nis' => 'NIS siswa; opsional dan harus unik bila diisi.',
+                'jenis_kelamin' => 'Gunakan L atau P.',
+                'no_hp' => 'Nomor kontak; wajib untuk siswa dan opsional untuk guru.',
+                'nama_orang_tua' => 'Nama orang tua/wali siswa; opsional.',
+                'no_hp_orang_tua' => 'Nomor telepon orang tua/wali; opsional.',
+                'alamat' => 'Alamat siswa/guru; opsional.',
+                'nip' => 'NIP/NUPTK guru; opsional dan unik bila diisi.',
+                'kuota_bimbingan' => 'Angka 0 sampai 100; boleh dikosongkan untuk nilai awal 0.',
+                'status_bimbingan' => 'Status bimbingan guru; aktif atau nonaktif.',
                 'status' => 'Nilai status awal akun.',
                 default => '',
             };
@@ -476,11 +573,19 @@ final class AdminBulkAccountImport
         $widths = array_map(
             static fn (string $key): int => match ($key) {
                 'nama' => 28,
+                'nip' => 20,
                 'username' => 24,
                 'email' => 34,
                 'password' => 24,
                 'kelas_id' => 14,
-                'status' => 32,
+                'jurusan_id' => 14,
+                'jenis_kelamin' => 20,
+                'no_hp' => 22,
+                'no_hp_orang_tua' => 27,
+                'nama_orang_tua' => 28,
+                'alamat' => 42,
+                'kuota_bimbingan' => 24,
+                'status', 'status_bimbingan' => 34,
                 default => 20,
             },
             array_keys($labels)
@@ -525,14 +630,40 @@ final class AdminBulkAccountImport
 
     private static function classReferenceSheetXml(array $classes): string
     {
-        $rows = [['ID Kelas', 'Nama Kelas']];
+        $rows = [['ID Kelas', 'Nama Kelas', 'Jurusan (Kode - Nama)']];
         foreach ($classes as $class) {
             if (is_array($class)) {
-                $rows[] = [(string) ($class['id'] ?? ''), (string) ($class['nama'] ?? '')];
+                $department = is_array($class['jurusan'] ?? null) ? $class['jurusan'] : [];
+                $departmentCode = trim((string) ($department['kode'] ?? ''));
+                $departmentName = trim((string) ($department['nama'] ?? ''));
+                $departmentLabel = $departmentCode !== ''
+                    ? $departmentCode . ' - ' . $departmentName
+                    : $departmentName;
+                $rows[] = [
+                    (string) ($class['id'] ?? ''),
+                    (string) ($class['nama'] ?? ''),
+                    $departmentLabel,
+                ];
             }
         }
 
-        return self::simpleWorksheetXml($rows, [18, 42], true);
+        return self::simpleWorksheetXml($rows, [18, 42, 42], true);
+    }
+
+    private static function departmentReferenceSheetXml(array $departments): string
+    {
+        $rows = [['ID Jurusan', 'Kode', 'Nama Jurusan']];
+        foreach ($departments as $department) {
+            if (is_array($department)) {
+                $rows[] = [
+                    (string) ($department['id'] ?? ''),
+                    (string) ($department['kode'] ?? ''),
+                    (string) ($department['nama'] ?? ''),
+                ];
+            }
+        }
+
+        return self::simpleWorksheetXml($rows, [18, 18, 42], true);
     }
 
     private static function simpleWorksheetXml(array $rows, array $widths, bool $headerRow): string
@@ -614,6 +745,9 @@ final class AdminBulkAccountImport
             throw new InvalidArgumentException('Bagian wajib file Excel tidak ditemukan: ' . $path);
         }
         $entry = $archive[$path];
+        if (!($entry instanceof PharFileInfo)) {
+            throw new InvalidArgumentException('Bagian file Excel tidak dapat dibaca.');
+        }
         if ($entry->getSize() > self::XLSX_MAX_XML_SIZE) {
             throw new InvalidArgumentException('Ukuran data di dalam file Excel melebihi batas.');
         }
@@ -750,7 +884,12 @@ final class AdminBulkAccountImport
         return (string) $value[0];
     }
 
-    private static function validateRow(array $data, string $role, array $classIds): array
+    private static function validateRow(
+        array $data,
+        string $role,
+        array $classIds,
+        array $departmentIds = []
+    ): array
     {
         $errors = [];
         $name = $data['nama'] ?? '';
@@ -783,11 +922,70 @@ final class AdminBulkAccountImport
         }
 
         if ($role === 'siswa') {
+            $nisn = $data['nisn'] ?? '';
+            $nis = $data['nis'] ?? '';
+            $gender = strtoupper($data['jenis_kelamin'] ?? '');
+            $phone = $data['no_hp'] ?? '';
+            if ($nisn === '' || mb_strlen($nisn) > 20) {
+                $errors[] = 'NISN wajib diisi dan maksimal 20 karakter.';
+            }
+            if ($nis !== '' && mb_strlen($nis) > 30) {
+                $errors[] = 'NIS maksimal 30 karakter.';
+            }
+            if (!in_array($gender, ['L', 'P'], true)) {
+                $errors[] = 'Jenis kelamin wajib diisi dengan L atau P.';
+            }
+            if ($phone === '' || mb_strlen($phone) > 25) {
+                $errors[] = 'Nomor kontak siswa wajib diisi dan maksimal 25 karakter.';
+            }
+            if (mb_strlen($data['alamat'] ?? '') > 5000) {
+                $errors[] = 'Alamat siswa maksimal 5000 karakter.';
+            }
+            if (mb_strlen($data['nama_orang_tua'] ?? '') > 120) {
+                $errors[] = 'Nama orang tua/wali maksimal 120 karakter.';
+            }
+            if (mb_strlen($data['no_hp_orang_tua'] ?? '') > 25) {
+                $errors[] = 'Nomor telepon orang tua/wali maksimal 25 karakter.';
+            }
             $classId = $data['kelas_id'] ?? '';
             if ($classIds !== [] && $classId === '') {
                 $errors[] = 'Kelas wajib dipilih karena data kelas tersedia.';
-            } elseif ($classId !== '' && (!ctype_digit($classId) || !in_array((int) $classId, $classIds, true))) {
+            } elseif (
+                $classId !== ''
+                && (!ctype_digit($classId) || ($classIds !== [] && !in_array((int) $classId, $classIds, true)))
+            ) {
                 $errors[] = 'ID kelas tidak ditemukan. Gunakan ID dari daftar kelas.';
+            }
+        } elseif ($role === 'guru') {
+            $nip = $data['nip'] ?? '';
+            $gender = strtoupper($data['jenis_kelamin'] ?? '');
+            $departmentId = $data['jurusan_id'] ?? '';
+            $quota = $data['kuota_bimbingan'] ?? '';
+            $guidanceStatus = strtolower($data['status_bimbingan'] ?? '');
+            if ($nip !== '' && mb_strlen($nip) > 30) {
+                $errors[] = 'NIP/NUPTK maksimal 30 karakter.';
+            }
+            if ($gender !== '' && !in_array($gender, ['L', 'P'], true)) {
+                $errors[] = 'Jenis kelamin harus L atau P.';
+            }
+            if (mb_strlen($data['no_hp'] ?? '') > 25) {
+                $errors[] = 'Nomor kontak guru maksimal 25 karakter.';
+            }
+            if (mb_strlen($data['alamat'] ?? '') > 5000) {
+                $errors[] = 'Alamat guru maksimal 5000 karakter.';
+            }
+            if (
+                $departmentId !== ''
+                && (!ctype_digit($departmentId)
+                    || ($departmentIds !== [] && !in_array((int) $departmentId, $departmentIds, true)))
+            ) {
+                $errors[] = 'ID jurusan tidak ditemukan. Gunakan ID dari daftar jurusan.';
+            }
+            if ($quota !== '' && filter_var($quota, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 100]]) === false) {
+                $errors[] = 'Kuota bimbingan harus berupa angka 0 sampai 100.';
+            }
+            if ($guidanceStatus !== '' && !in_array($guidanceStatus, ['aktif', 'nonaktif'], true)) {
+                $errors[] = 'Status bimbingan harus aktif atau nonaktif.';
             }
         }
 

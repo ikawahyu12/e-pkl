@@ -58,13 +58,24 @@ final class ManajemenUserViewsTest extends TestCase
         self::assertStringContainsString('accept=".xlsx', $html);
         self::assertStringContainsString('enctype="multipart/form-data"', $html);
         self::assertStringContainsString('Periksa Data', $html);
+        self::assertStringContainsString('Data Siswa + Akun', $html);
+        self::assertStringContainsString('biodata lengkap Siswa', $html);
         self::assertStringContainsString('Simpan Perubahan dan Periksa Ulang', $html);
         self::assertStringContainsString('rows[0][nama]', $html);
         self::assertStringContainsString('rows[0][password]', $html);
         self::assertStringNotContainsString('SecretPassword123', $html);
     }
 
-    private function render(string $view, array $bulkRows = []): array
+    public function test_bulk_teacher_page_explains_that_the_template_contains_teacher_profile_data(): void
+    {
+        [$html] = $this->render('bulk.php', [], 'guru');
+
+        self::assertStringContainsString('Pembuatan Akun Massal Guru', $html);
+        self::assertStringContainsString('Data Guru + Akun', $html);
+        self::assertStringContainsString('biodata lengkap Guru', $html);
+    }
+
+    private function render(string $view, array $bulkRows = [], string $bulkRole = 'siswa'): array
     {
         $viewPath = dirname(__DIR__) . '/app/Views/admin/manajemen_user/' . $view;
         $adminUsers = [];
@@ -81,7 +92,6 @@ final class ManajemenUserViewsTest extends TestCase
         $academicYearLabel = '2026/2027';
         $routerUrl = '/admin-web/public/index.php';
         $csrfToken = 'test-token';
-        $bulkRole = 'siswa';
         $bulkRows = $view === 'bulk.php' ? $bulkRows : [];
         $bulkPreviewToken = $bulkRows !== [] ? 'preview-token' : null;
 

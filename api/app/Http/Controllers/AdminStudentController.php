@@ -70,7 +70,10 @@ class AdminStudentController extends Controller
     {
         return response()->json([
             'success' => true,
-            'data' => Kelas::query()->orderBy('nama')->get(['id', 'nama']),
+            'data' => Kelas::query()
+                ->with('jurusan:id,kode,nama')
+                ->orderBy('nama')
+                ->get(['id', 'nama', 'jurusan_id']),
         ]);
     }
 
@@ -106,7 +109,7 @@ class AdminStudentController extends Controller
             'nisn' => ['sometimes', 'required', 'string', 'max:20', Rule::unique('siswa', 'nisn')],
             'nis' => ['sometimes', 'nullable', 'string', 'max:30', Rule::unique('siswa', 'nis')],
             'email' => ['required', 'email', 'max:150', Rule::unique('users', 'email')],
-            'password' => ['required', 'string', 'min:8', 'max:255'],
+            'password' => ['sometimes', 'nullable', 'string', 'min:8', 'max:255'],
             'kelas_id' => [$classIsRequired ? 'required' : 'nullable', 'integer', Rule::exists('kelas', 'id')],
             'jenis_kelamin' => ['sometimes', 'nullable', Rule::in(['L', 'P'])],
             'no_hp' => ['sometimes', 'nullable', 'string', 'max:25'],
@@ -128,7 +131,7 @@ class AdminStudentController extends Controller
             $user->username = $data['username'];
             $user->email = $data['email'];
             $user->nama_tampilan = $data['nama'];
-            $user->password_hash = Hash::make($data['password']);
+            $user->password_hash = Hash::make($data['password'] ?? bin2hex(random_bytes(32)));
             $user->status = $data['status'];
             $user->wajib_ganti_password = true;
             $user->save();

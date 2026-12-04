@@ -30,7 +30,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $namaSiswa = trim((string) ($_POST['nama'] ?? ''));
         $username = trim((string) ($_POST['username'] ?? ''));
         $email = mb_strtolower(trim((string) ($_POST['email'] ?? '')));
-        $password = (string) ($_POST['password'] ?? '');
         $kelasId = filter_var($_POST['kelas'] ?? null, FILTER_VALIDATE_INT);
         $jenisKelamin = (string) ($_POST['jk'] ?? '');
         $noHp = trim((string) ($_POST['no_hp'] ?? ''));
@@ -44,15 +43,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             || $namaSiswa === ''
             || $username === ''
             || $email === ''
-            || $password === ''
             || $kelasId === false
             || $kelasId < 1
             || !in_array($jenisKelamin, ['L', 'P'], true)
             || !in_array($statusSiswa, ['aktif', 'nonaktif'], true)
         ) {
-            $pesanError = 'Lengkapi NISN, nama, username, email, password, kelas, jenis kelamin, dan status dengan nilai yang valid.';
-        } elseif (strlen($password) < 8) {
-            $pesanError = 'Password awal harus terdiri dari minimal 8 karakter.';
+            $pesanError = 'Lengkapi NISN, nama, username, email, kelas, jenis kelamin, dan status dengan nilai yang valid.';
         } elseif (
             mb_strlen($nisn, 'UTF-8') > 20
             || mb_strlen($nis, 'UTF-8') > 30
@@ -62,7 +58,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             || mb_strlen($noHp, 'UTF-8') > 25
             || mb_strlen($namaOrangTua, 'UTF-8') > 120
             || mb_strlen($noHpOrangTua, 'UTF-8') > 25
-            || strlen($password) > 255
         ) {
             $pesanError = 'Panjang salah satu isian melebihi batas kolom database.';
         } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -74,13 +69,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new RuntimeException('Sesi Admin tidak valid. Silakan login kembali.');
                 }
 
-                $result = $api->createAdminStudent($token, [
+                $apiClient = $api ?? null;
+                if (!$apiClient instanceof AdminApiClient) {
+                    throw new RuntimeException('Klien API Admin tidak tersedia.');
+                }
+
+                $result = $apiClient->createAdminStudent($token, [
                     'nama' => $namaSiswa,
                     'username' => $username,
                     'nisn' => $nisn,
                     'nis' => $nis === '' ? null : $nis,
                     'email' => $email,
-                    'password' => $password,
                     'kelas_id' => $kelasId,
                     'jenis_kelamin' => $jenisKelamin,
                     'no_hp' => $noHp,
@@ -194,7 +193,7 @@ ob_start();
         <a href="<?= $urlDaftar ?>">Data Siswa</a><span class="sep">&gt;</span><span class="now">Tambah Siswa Baru</span>
     </div>
     <h1 class="sf-title">Tambah Data Siswa</h1>
-    <p class="sf-sub">Formulir pendaftaran data siswa baru untuk penempatan Praktik Kerja Lapangan (PKL)</p>
+    <p class="sf-sub">Formulir pendaftaran data siswa baru untuk penempatan Praktik Kerja Lapangan (PKL). Password akun dapat diatur melalui Manajemen User.</p>
 
     <?php if ($pesanError): ?>
         <div class="alert alert-danger border-0 rounded-lg p-3 mb-3 small">
@@ -218,10 +217,6 @@ ob_start();
                     <label class="sf-label" for="email">Email Pemulihan <span class="req">*</span></label>
                     <input class="sf-input" type="email" id="email" name="email" maxlength="150" value="<?= $e($_POST['email'] ?? '') ?>" autocomplete="email" required>
                     <small class="form-text text-muted">Email ini digunakan untuk reset kata sandi akun.</small>
-                </div>
-                <div class="col-md-6 form-group">
-                    <label class="sf-label" for="password">Password awal <span class="req">*</span></label>
-                    <input class="sf-input" type="password" id="password" name="password" minlength="8" maxlength="255" required>
                 </div>
             </div>
             <div class="row">

@@ -93,8 +93,15 @@ class AdminTeacherController extends Controller
         $data = $request->validate([
             'nama' => ['required', 'string', 'max:120'],
             'username' => ['required', 'string', 'max:30', Rule::unique('users', 'username'), Rule::unique('guru', 'nip')],
+            'nip' => ['sometimes', 'nullable', 'string', 'max:30', Rule::unique('guru', 'nip')],
             'email' => ['required', 'email', 'max:150', Rule::unique('users', 'email')],
             'password' => ['required', 'string', 'min:8', 'max:255'],
+            'jenis_kelamin' => ['sometimes', 'nullable', Rule::in(['L', 'P'])],
+            'no_hp' => ['sometimes', 'nullable', 'string', 'max:25'],
+            'alamat' => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'jurusan_id' => ['sometimes', 'nullable', 'integer', Rule::exists('jurusan', 'id')],
+            'kuota_bimbingan' => ['sometimes', 'integer', 'min:0', 'max:100'],
+            'status_bimbingan' => ['sometimes', Rule::in(['aktif', 'nonaktif'])],
             'status' => ['required', Rule::in(['aktif', 'nonaktif'])],
         ]);
 
@@ -117,9 +124,14 @@ class AdminTeacherController extends Controller
 
             $teacher = new Guru;
             $teacher->user_id = $user->id;
-            $teacher->nip = $data['username'];
+            $teacher->nip = $data['nip'] ?? $data['username'];
             $teacher->nama_lengkap = $data['nama'];
-            $teacher->status_bimbingan = $data['status'];
+            $teacher->jenis_kelamin = $data['jenis_kelamin'] ?? null;
+            $teacher->no_hp = $data['no_hp'] ?? null;
+            $teacher->alamat = $data['alamat'] ?? null;
+            $teacher->jurusan_id = $data['jurusan_id'] ?? null;
+            $teacher->kuota_bimbingan = $data['kuota_bimbingan'] ?? 0;
+            $teacher->status_bimbingan = $data['status_bimbingan'] ?? $data['status'];
             $teacher->save();
 
             return response()->json([

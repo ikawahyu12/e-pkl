@@ -1,12 +1,25 @@
 <?php
+require_once dirname(__DIR__, 3) . '/Support/AdminBulkAccountImport.php';
+
 $role = (string) ($bulkRole ?? 'siswa');
 $roleLabels = ['admin' => 'Admin', 'siswa' => 'Siswa', 'guru' => 'Guru'];
 $roleLabel = $roleLabels[$role] ?? 'Akun';
+$dataSheetName = match ($role) {
+    'siswa' => 'Data Siswa + Akun',
+    'guru' => 'Data Guru + Akun',
+    default => 'Data Akun',
+};
 $listPage = ['admin' => 'manajemen-admin', 'siswa' => 'manajemen-siswa', 'guru' => 'manajemen-guru'][$role] ?? 'manajemen-user';
 $pageTitle = 'Pembuatan Akun Massal ' . $roleLabel;
 $activePage = 'user-' . ($role === 'siswa' ? 'siswa' : ($role === 'guru' ? 'guru' : 'admin'));
 $hidePageHeading = true;
 $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$bulkRows = $bulkRows ?? null;
+$bulkResults = $bulkResults ?? null;
+$bulkError = $bulkError ?? null;
+$bulkNotice = $bulkNotice ?? null;
+$csrfToken = $csrfToken ?? '';
+$bulkPreviewToken = $bulkPreviewToken ?? null;
 $rows = is_array($bulkRows ?? null) ? $bulkRows : [];
 $results = is_array($bulkResults ?? null) ? $bulkResults : [];
 $maxRows = (int) ($bulkMaxRows ?? 100);
@@ -15,6 +28,20 @@ $canGenerate = $rows !== [] && $invalidCount === 0 && is_string($bulkPreviewToke
 $statusOptions = $role === 'admin'
     ? ['aktif', 'nonaktif', 'ditangguhkan']
     : ['aktif', 'nonaktif'];
+$columns = AdminBulkAccountImport::columnLabels($role);
+$fieldMaxLengths = [
+    'nama' => 120,
+    'nip' => 30,
+    'username' => $role === 'admin' ? 60 : ($role === 'siswa' ? 20 : 30),
+    'email' => 150,
+    'password' => 255,
+    'nisn' => 20,
+    'nis' => 30,
+    'no_hp' => 25,
+    'nama_orang_tua' => 120,
+    'no_hp_orang_tua' => 25,
+    'alamat' => 5000,
+];
 
 ob_start();
 ?>
@@ -48,8 +75,8 @@ ob_start();
     <div class="alert alert-light border">
         <strong>Petunjuk</strong>
         <ol class="mb-0 mt-2 pl-3">
-            <li>File Excel berisi lembar Petunjuk dan Data Akun; khusus siswa tersedia lembar Referensi Kelas.</li>
-            <li>Isi satu akun pada setiap baris tabel di lembar Data Akun. Jangan mengubah judul kolom.</li>
+            <li>Lembar <strong><?= $escape($dataSheetName) ?></strong> memuat kolom akun login dan biodata lengkap <?= $escape($roleLabel) ?> dalam satu baris.</li>
+            <li>Siswa dan guru memiliki lembar referensi kelas/jurusan. Jangan mengubah judul kolom pada template.</li>
             <li>Password awal minimal 8 karakter. Guru dan siswa wajib mengisi email pemulihan.</li>
             <li>Simpan sebagai .xlsx lalu unggah. Maksimal <?= $maxRows ?> akun per unggahan; password tidak ditampilkan dalam pratinjau.</li>
         </ol>
@@ -84,25 +111,36 @@ ob_start();
             <input type="hidden" name="preview_token" value="<?= $escape($bulkPreviewToken) ?>">
             <div class="table-responsive">
                 <table class="table table-sm table-bordered bulk-table">
-                    <thead><tr><th>Baris CSV</th><th>Nama</th><th>Username</th><th>Email</th><th>Password Awal (opsional)</th><?php if ($role === 'siswa'): ?><th>Kelas ID</th><?php endif; ?><th>Status</th><th>Validasi</th></tr></thead>
+                        <thead><tr><th>Baris Excel</th><?php foreach ($columns as $label): ?><th><?= $escape($label) ?></th><?php endforeach; ?><th>Validasi</th></tr></thead>
                     <tbody>
                         <?php foreach ($rows as $index => $row): ?>
                             <?php $data = is_array($row['data'] ?? null) ? $row['data'] : []; $errors = is_array($row['errors'] ?? null) ? $row['errors'] : []; ?>
                             <tr>
                                 <td><?= (int) ($row['row_number'] ?? 0) ?></td>
-                                <td><input class="form-control form-control-sm" name="rows[<?= (int) $index ?>][nama]" value="<?= $escape($data['nama'] ?? '') ?>" maxlength="120" aria-label="Nama baris <?= (int) ($row['row_number'] ?? 0) ?>"></td>
-                                <td><input class="form-control form-control-sm" name="rows[<?= (int) $index ?>][username]" value="<?= $escape($data['username'] ?? '') ?>" maxlength="<?= $role === 'admin' ? 60 : ($role === 'siswa' ? 20 : 30) ?>" aria-label="Username baris <?= (int) ($row['row_number'] ?? 0) ?>"></td>
-                                <td><input class="form-control form-control-sm" name="rows[<?= (int) $index ?>][email]" value="<?= $escape($data['email'] ?? '') ?>" maxlength="150" aria-label="Email baris <?= (int) ($row['row_number'] ?? 0) ?>"></td>
-                                <td><input class="form-control form-control-sm" type="password" name="rows[<?= (int) $index ?>][password]" value="" placeholder="Kosong = tetap" autocomplete="new-password" aria-label="Password baru baris <?= (int) ($row['row_number'] ?? 0) ?>"></td>
-                                <?php if ($role === 'siswa'): ?><td><input class="form-control form-control-sm" name="rows[<?= (int) $index ?>][kelas_id]" value="<?= $escape($data['kelas_id'] ?? '') ?>" aria-label="Kelas ID baris <?= (int) ($row['row_number'] ?? 0) ?>"></td><?php endif; ?>
-                                <td>
-                                    <select class="form-control form-control-sm" name="rows[<?= (int) $index ?>][status]" aria-label="Status baris <?= (int) ($row['row_number'] ?? 0) ?>">
-                                        <option value="">Pilih status</option>
-                                        <?php foreach ($statusOptions as $statusOption): ?>
-                                            <option value="<?= $escape($statusOption) ?>" <?= strtolower((string) ($data['status'] ?? '')) === $statusOption ? 'selected' : '' ?>><?= $escape(ucfirst($statusOption)) ?></option>
-                                        <?php endforeach; ?>
-                                    </select>
-                                </td>
+                                    <?php foreach ($columns as $field => $label): ?>
+                                        <?php
+                                        $value = (string) ($data[$field] ?? '');
+                                        $ariaLabel = $label . ' baris ' . (int) ($row['row_number'] ?? 0);
+                                        ?>
+                                        <td>
+                                            <?php if (in_array($field, ['status', 'status_bimbingan'], true)): ?>
+                                                <select class="form-control form-control-sm" name="rows[<?= (int) $index ?>][<?= $escape($field) ?>]" aria-label="<?= $escape($ariaLabel) ?>">
+                                                    <option value=""><?= $field === 'status_bimbingan' ? 'Otomatis aktif' : 'Pilih status' ?></option>
+                                                    <?php foreach ($statusOptions as $statusOption): ?>
+                                                        <option value="<?= $escape($statusOption) ?>" <?= strtolower($value) === $statusOption ? 'selected' : '' ?>><?= $escape(ucfirst($statusOption)) ?></option>
+                                                    <?php endforeach; ?>
+                                                </select>
+                                            <?php elseif ($field === 'jenis_kelamin'): ?>
+                                                <select class="form-control form-control-sm" name="rows[<?= (int) $index ?>][<?= $escape($field) ?>]" aria-label="<?= $escape($ariaLabel) ?>">
+                                                    <option value="">Pilih</option>
+                                                    <option value="L" <?= strtoupper($value) === 'L' ? 'selected' : '' ?>>L</option>
+                                                    <option value="P" <?= strtoupper($value) === 'P' ? 'selected' : '' ?>>P</option>
+                                                </select>
+                                            <?php else: ?>
+                                                <input class="form-control form-control-sm" type="<?= $field === 'password' ? 'password' : 'text' ?>" name="rows[<?= (int) $index ?>][<?= $escape($field) ?>]" value="<?= $field === 'password' ? '' : $escape($value) ?>" <?= isset($fieldMaxLengths[$field]) ? 'maxlength="' . (int) $fieldMaxLengths[$field] . '"' : '' ?> <?= $field === 'password' ? 'placeholder="Kosong = tetap" autocomplete="new-password"' : '' ?> aria-label="<?= $escape($ariaLabel) ?>">
+                                            <?php endif; ?>
+                                        </td>
+                                    <?php endforeach; ?>
                                 <td>
                                     <?php if ($errors === []): ?>
                                         <span class="text-success"><i class="fas fa-check-circle mr-1"></i>Siap</span>
