@@ -1,141 +1,95 @@
 <?php
 
-namespace App\Http\Controllers\Api\V1\Admin;
+namespace App\Controllers;
 
-use App\Http\Controllers\Controller;
-use App\Http\Requests\Admin\LaporanEksporRequest;
-use App\Http\Requests\Admin\LaporanFilterRequest;
-use App\Services\LaporanArsipService;
-use App\Services\LaporanService;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Response;
+use App\Models\GeofenceData;
+use Throwable;
 
-class LaporanController extends Controller
+class DashboardController
 {
-    public function __construct(
-        private readonly LaporanService $laporan,
-        private readonly LaporanArsipService $arsip,
-    ) {}
-
-    /** Pilihan filter periode PKL dan jurusan. */
-    public function filter(): JsonResponse
+    public function index(string $geofenceEndpoint, string $monitoringEndpoint): void
     {
-        return $this->ok($this->laporan->filter());
-    }
-
-    /** Ringkasan laporan berdasarkan filter. */
-    public function ringkasan(LaporanFilterRequest $request): JsonResponse
-    {
-        return $this->ok($this->laporan->ringkasan(
-            $request->periodeId(),
-            $request->jurusanKode(),
-        ));
-    }
-
-    /** Rekap presensi per siswa. */
-    public function presensi(LaporanFilterRequest $request): JsonResponse
-    {
-        return $this->ok($this->laporan->presensi(
-            $request->periodeId(),
-            $request->jurusanKode(),
-        ));
-    }
-
-    /** Rekap jurnal kegiatan per siswa. */
-    public function jurnal(LaporanFilterRequest $request): JsonResponse
-    {
-        return $this->ok($this->laporan->jurnal(
-            $request->periodeId(),
-            $request->jurusanKode(),
-        ));
-    }
-
-    /** Riwayat unduhan laporan. */
-    public function arsip(LaporanFilterRequest $request): JsonResponse
-    {
-        return $this->ok([
-            'arsip' => $this->arsip->daftar(
-                $request->periodeId(),
-                $request->jurusanKode(),
-            ),
-        ]);
-    }
-
-    /**
-     * Membuat laporan dari database, menyimpan arsip,
-     * lalu mengirim berkas hasil ekspor.
-     */
-    public function ekspor(
-        LaporanEksporRequest $request
-    ): JsonResponse|Response {
-        $hasil = $this->arsip->buat(
-            $request->validated('jenis'),
-            $request->validated('format'),
-            $request->periodeId(),
-            $request->jurusanKode(),
-            $request->user()?->id,
-        );
-
-        if ($hasil === null) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Belum ada periode PKL untuk dibuatkan laporan.',
-            ], 422);
+        try {
+            $geofenceData = new GeofenceData();
+            $instansiList = $geofenceData->activeInstances();
+            $selectedInstansi = $instansiList === []
+                ? null
+                : $geofenceData->activeInstanceDetails((int) $instansiList[0]['id']);
+        } catch (Throwable $exception) {
+            error_log('Admin dashboard geofence error: ' . $exception->getMessage());
+            http_response_code(500);
+            exit('Data pemetaan geofencing tidak dapat dimuat.');
         }
 
-        $arsip = $hasil['arsip'];
-
-        return response($hasil['isi'], 201, [
-            'Content-Type' => $this->tipeKonten($arsip['format']),
-            'Content-Disposition' => 'attachment; filename="'.$arsip['nama_berkas'].'"',
-            'Content-Length' => (string) strlen($hasil['isi']),
-            'X-Arsip-Id' => (string) $arsip['id'],
-        ]);
+        $extraHead = '<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">';
+        require dirname(__DIR__) . '/Views/admin/dashboard.php';
     }
 
-    /** Mengunduh ulang berkas dari arsip. */
-    public function unduh(int $id): JsonResponse|Response
+    public function monitoringData(): void
     {
-        $arsip = $this->arsip->temukan($id);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
 
-        if ($arsip === null) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Berkas arsip tidak ditemukan.',
-            ], 404);
+        $token = $_SESSION['admin_token'] ?? null;
+        if (!is_string($token) || $token === '') {
+            $this->respond(['success' => false, 'message' => 'Sesi Admin tidak ditemukan.'], 401);
         }
 
-        $isi = $this->arsip->baca($arsip['path']);
-
-        if ($isi === null) {
-            return response()->json([
+        try {
+            $result = (new \AdminApiClient())->dashboardMonitoring($token);
+        } catch (Throwable $exception) {
+            error_log('Admin dashboard monitoring API error: ' . $exception->getMessage());
+            $this->respond([
                 'success' => false,
-                'message' => 'Berkas arsip tidak ditemukan atau sudah tidak tersedia.',
-            ], 404);
+                'message' => 'Data monitoring tidak dapat dimuat dari server.',
+            ], 502);
         }
 
-        return response($isi, 200, [
-            'Content-Type' => $this->tipeKonten($arsip['format']),
-            'Content-Disposition' => 'attachment; filename="'.$arsip['nama_berkas'].'"',
-            'Content-Length' => (string) strlen($isi),
-        ]);
+        $status = (int) ($result['status'] ?? 0);
+        $payload = is_array($result['body'] ?? null) ? $result['body'] : [];
+        if ($status !== 200 || ($payload['success'] ?? false) !== true || !is_array($payload['data'] ?? null)) {
+            $this->respond([
+                'success' => false,
+                'message' => in_array($status, [401, 403], true)
+                    ? 'Sesi Admin berakhir atau tidak memiliki akses.'
+                    : 'Data monitoring tidak dapat dimuat dari server.',
+            ], in_array($status, [401, 403], true) ? $status : 502);
+        }
+
+        $this->respond($payload, 200);
     }
 
-    private function tipeKonten(string $format): string
+    public function instanceDetails(): void
     {
-        return match (strtolower($format)) {
-            'pdf' => 'application/pdf',
-            'xls' => 'application/vnd.ms-excel',
-            default => 'application/octet-stream',
-        };
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+
+        $id = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1],
+        ]);
+
+        if ($id === false) {
+            $this->respond(['error' => 'ID instansi tidak valid.'], 400);
+        }
+
+        try {
+            $instance = (new GeofenceData())->activeInstanceDetails((int) $id);
+        } catch (Throwable $exception) {
+            error_log('Admin dashboard geofence detail error: ' . $exception->getMessage());
+            $this->respond(['error' => 'Data instansi tidak dapat dimuat.'], 500);
+        }
+
+        if ($instance === null) {
+            $this->respond(['error' => 'Instansi aktif tidak ditemukan.'], 404);
+        }
+
+        $this->respond(['data' => $instance], 200);
     }
 
-    /** @param array<string, mixed> $data */
-    private function ok(array $data): JsonResponse
+    private function respond(array $payload, int $status): never
     {
-        return response()->json([
-            'success' => true,
-            'data' => $data,
-        ]);
+        http_response_code($status);
+        echo json_encode($payload, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+        exit;
     }
 }

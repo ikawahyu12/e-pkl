@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Siswa;
 
 use App\Http\Controllers\Controller;
 use App\Models\PenempatanPkl;
+use App\Services\GuruNotificationService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,7 +16,7 @@ use Throwable;
 
 class JurnalController extends Controller
 {
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, GuruNotificationService $guruNotifications): JsonResponse
     {
         $data = $request->validate([
             'tanggal' => ['required', 'date_format:Y-m-d'],
@@ -78,7 +79,14 @@ class JurnalController extends Controller
         }
 
         try {
-            $jurnalId = DB::transaction(function () use ($data, $penempatan, $foto, $fotoPath): int {
+            $jurnalId = DB::transaction(function () use (
+                $data,
+                $penempatan,
+                $foto,
+                $fotoPath,
+                $siswa,
+                $guruNotifications
+            ): int {
                 $now = now();
                 $id = DB::table('jurnal')->insertGetId([
                     'penempatan_id' => $penempatan->id,
@@ -102,6 +110,13 @@ class JurnalController extends Controller
                         'created_at' => $now,
                     ]);
                 }
+
+                $guruNotifications->buatUntukPenempatan(
+                    $penempatan,
+                    'Jurnal baru dari '.$siswa->nama_lengkap,
+                    $siswa->nama_lengkap.' mengirim jurnal: '.$data['judul'],
+                    'jurnal'
+                );
 
                 return $id;
             });

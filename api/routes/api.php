@@ -1,5 +1,6 @@
 <?php
 
+
 use App\Http\Controllers\AdminAuthController;
 use App\Http\Controllers\AdminMasterDataController;
 use App\Http\Controllers\AdminPenempatanPklController;
@@ -22,6 +23,7 @@ use App\Http\Controllers\Api\V1\Guru\SiswaBimbinganController;
 use App\Http\Controllers\Api\V1\Guru\PenilaianController;
 
 use App\Http\Controllers\Api\V1\Guru\NotifikasiController;
+use App\Http\Controllers\Api\V1\Guru\DeviceTokenController;
 
 use App\Http\Controllers\Api\V1\Siswa\IzinController;
 use App\Http\Controllers\Api\V1\Siswa\JurnalController;
@@ -82,6 +84,7 @@ Route::prefix('v1/admin')->middleware([
     Route::get('/guru/{id}', [AdminGuruController::class, 'show']);
     Route::put('/guru/{id}', [AdminGuruController::class, 'update']);
     Route::delete('/guru/{id}', [AdminGuruController::class, 'destroy']);
+
 });
 
 
@@ -145,6 +148,15 @@ Route::prefix('v1/guru/auth')->group(function (): void {
 // ======================================================
 // GURU: PROFIL, AGENDA, SISWA, PENILAIAN, JURNAL
 // ======================================================
+
+Route::prefix('v1/guru')->middleware([
+    EnsureSanctumTokenStorage::class,
+    'auth:sanctum',
+    EnsureGuruRole::class,
+])->group(function (): void {
+    Route::post('/device-token', [DeviceTokenController::class, 'store']);
+    Route::delete('/device-token', [DeviceTokenController::class, 'destroy']);
+});
 
 Route::prefix('v1/guru')->middleware([
     EnsureSanctumTokenStorage::class,

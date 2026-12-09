@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Siswa;
 
 use App\Http\Controllers\Controller;
 use App\Models\PenempatanPkl;
+use App\Services\GuruNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +14,7 @@ use Throwable;
 
 class IzinController extends Controller
 {
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, GuruNotificationService $guruNotifications): JsonResponse
     {
         $data = $request->validate([
             'jenis' => ['required', 'in:izin,sakit'],
@@ -64,7 +65,14 @@ class IzinController extends Controller
         }
 
         try {
-            $pengajuanId = DB::transaction(function () use ($data, $penempatan, $file, $filePath): int {
+            $pengajuanId = DB::transaction(function () use (
+                $data,
+                $penempatan,
+                $file,
+                $filePath,
+                $siswa,
+                $guruNotifications
+            ): int {
                 $now = now();
                 $id = DB::table('pengajuan_izin')->insertGetId([
                     'penempatan_id' => $penempatan->id,
@@ -87,6 +95,13 @@ class IzinController extends Controller
                         'created_at' => $now,
                     ]);
                 }
+
+                $guruNotifications->buatUntukPenempatan(
+                    $penempatan,
+                    'Pengajuan izin baru',
+                    'Ada pengajuan izin baru dari '.$siswa->nama_lengkap.'.',
+                    'izin'
+                );
 
                 return $id;
             });

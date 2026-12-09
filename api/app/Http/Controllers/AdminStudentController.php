@@ -22,6 +22,7 @@ class AdminStudentController extends Controller
             'search' => ['sometimes', 'nullable', 'string', 'max:100'],
             'status' => ['sometimes', 'nullable', Rule::in(['aktif', 'nonaktif', 'Aktif', 'Nonaktif'])],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'unique_names' => ['sometimes', 'boolean'],
         ]);
 
         $role = Role::query()->whereRaw('LOWER(nama) = ?', ['siswa'])->first();
@@ -48,7 +49,19 @@ class AdminStudentController extends Controller
             $query->whereHas('user', fn ($userQuery) => $userQuery->where('status', $status));
         }
 
-        $students = $query->orderByDesc('id')->paginate((int) ($filters['per_page'] ?? 15));
+        if ($filters['unique_names'] ?? false) {
+            $uniqueStudentIds = (clone $query)
+                ->selectRaw('MAX(siswa.id)')
+                ->groupByRaw('LOWER(TRIM(siswa.nama_lengkap))');
+            $query = Siswa::query()
+                ->whereIn('id', $uniqueStudentIds)
+                ->with(['user', 'kelas'])
+                ->orderByDesc('id');
+        } else {
+            $query->orderByDesc('id');
+        }
+
+        $students = $query->paginate((int) ($filters['per_page'] ?? 15));
 
         return response()->json([
             'success' => true,

@@ -26,9 +26,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pesanError = 'Formulir kedaluwarsa atau tidak valid. Muat ulang halaman dan coba lagi.';
     } else {
         $nisn = trim((string) ($_POST['nisn'] ?? ''));
-        $nis = trim((string) ($_POST['nis'] ?? ''));
         $namaSiswa = trim((string) ($_POST['nama'] ?? ''));
-        $username = trim((string) ($_POST['username'] ?? ''));
+        $username = $nisn;
         $email = mb_strtolower(trim((string) ($_POST['email'] ?? '')));
         $kelasId = filter_var($_POST['kelas'] ?? null, FILTER_VALIDATE_INT);
         $jenisKelamin = (string) ($_POST['jk'] ?? '');
@@ -41,17 +40,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (
             $nisn === ''
             || $namaSiswa === ''
-            || $username === ''
             || $email === ''
             || $kelasId === false
             || $kelasId < 1
             || !in_array($jenisKelamin, ['L', 'P'], true)
             || !in_array($statusSiswa, ['aktif', 'nonaktif'], true)
         ) {
-            $pesanError = 'Lengkapi NISN, nama, username, email, kelas, jenis kelamin, dan status dengan nilai yang valid.';
+            $pesanError = 'Lengkapi NISN, nama, email, kelas, jenis kelamin, dan status dengan nilai yang valid.';
         } elseif (
             mb_strlen($nisn, 'UTF-8') > 20
-            || mb_strlen($nis, 'UTF-8') > 30
             || mb_strlen($namaSiswa, 'UTF-8') > 120
             || mb_strlen($username, 'UTF-8') > 20
             || mb_strlen($email, 'UTF-8') > 150
@@ -78,7 +75,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'nama' => $namaSiswa,
                     'username' => $username,
                     'nisn' => $nisn,
-                    'nis' => $nis === '' ? null : $nis,
                     'email' => $email,
                     'kelas_id' => $kelasId,
                     'jenis_kelamin' => $jenisKelamin,
@@ -210,10 +206,6 @@ ob_start();
                     <input class="sf-input" type="text" id="nisn" name="nisn" maxlength="20" value="<?= $e($_POST['nisn'] ?? '') ?>" required>
                 </div>
                 <div class="col-md-6 form-group">
-                    <label class="sf-label" for="username">Username akun <span class="req">*</span></label>
-                    <input class="sf-input" type="text" id="username" name="username" maxlength="20" value="<?= $e($_POST['username'] ?? '') ?>" required>
-                </div>
-                <div class="col-md-6 form-group">
                     <label class="sf-label" for="email">Email Pemulihan <span class="req">*</span></label>
                     <input class="sf-input" type="email" id="email" name="email" maxlength="150" value="<?= $e($_POST['email'] ?? '') ?>" autocomplete="email" required>
                     <small class="form-text text-muted">Email ini digunakan untuk reset kata sandi akun.</small>
@@ -226,13 +218,6 @@ ob_start();
                         <input class="sf-input" type="text" id="nama" name="nama" maxlength="120" placeholder="Contoh: Ahmad Rizky Pratama" value="<?= $e($_POST['nama'] ?? '') ?>" required>
                     </div>
                 </div>
-                <div class="col-md-6 form-group">
-                    <label class="sf-label" for="nis">NIS (Nomor Induk Siswa)</label>
-                    <div class="sf-ic"><i class="fas fa-hashtag"></i>
-                        <input class="sf-input" type="text" id="nis" name="nis" placeholder="Contoh: 0061829102" inputmode="numeric" maxlength="30" value="<?= $e($_POST['nis'] ?? '') ?>">
-                    </div>
-                </div>
-
                 <div class="col-md-6 form-group">
                     <label class="sf-label" for="kelas">Kelas &amp; Jurusan <span class="req">*</span></label>
                     <div class="sf-ic"><i class="fas fa-layer-group"></i>

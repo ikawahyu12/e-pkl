@@ -24,6 +24,10 @@ class SiswaIzinJurnalTest extends TestCase
 
     private PenempatanPkl $penempatan;
 
+    private User $guruUser;
+
+    private int $guruId;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -58,16 +62,44 @@ class SiswaIzinJurnalTest extends TestCase
             $table->unsignedBigInteger('kelas_id')->nullable();
             $table->string('nisn');
             $table->string('nama_lengkap');
+            $table->string('no_hp')->nullable();
+            $table->text('alamat')->nullable();
             $table->string('status_siswa')->default('aktif');
             $table->timestamps();
         });
         Schema::create('penempatan_pkl', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('siswa_id');
+            $table->unsignedBigInteger('guru_id')->nullable();
             $table->date('tanggal_mulai');
             $table->date('tanggal_selesai');
             $table->string('status');
             $table->timestamps();
+        });
+        Schema::create('guru', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->string('nama_lengkap');
+            $table->string('no_hp')->nullable();
+            $table->string('status_bimbingan')->default('aktif');
+            $table->timestamps();
+        });
+        Schema::create('device_tokens', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->string('token', 512)->unique();
+            $table->string('platform', 20)->default('android');
+            $table->timestamps();
+        });
+        Schema::create('notifikasi', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->string('judul', 160);
+            $table->text('pesan');
+            $table->string('tipe', 32);
+            $table->string('tautan', 500)->nullable();
+            $table->timestamp('dibaca_at')->nullable();
+            $table->timestamp('created_at')->nullable();
         });
         Schema::create('pengajuan_izin', function (Blueprint $table): void {
             $table->id();
@@ -109,7 +141,19 @@ class SiswaIzinJurnalTest extends TestCase
             $table->timestamp('created_at')->nullable();
         });
 
+        $roleGuru = Role::query()->create(['nama' => 'guru']);
         $role = Role::query()->create(['nama' => 'siswa']);
+        $this->guruUser = User::query()->forceCreate([
+            'role_id' => $roleGuru->id,
+            'email' => 'guru@example.test',
+            'nama_tampilan' => 'Guru Uji',
+            'status' => 'aktif',
+            'wajib_ganti_password' => false,
+        ]);
+        $this->guruId = DB::table('guru')->insertGetId([
+            'user_id' => $this->guruUser->id,
+            'nama_lengkap' => 'Guru Uji',
+        ]);
         $this->siswaUser = User::query()->forceCreate([
             'role_id' => $role->id,
             'email' => 'siswa@example.test',
@@ -128,6 +172,17 @@ class SiswaIzinJurnalTest extends TestCase
         Storage::fake('local');
         Storage::fake('public');
         $this->actingAs($this->siswaUser, 'sanctum');
+    }
+
+    public function test_izin_notification_is_available_to_the_assigned_guru_via_api(): void
+    {
+        $this->postJson('/api/v1/siswa/izin', $this->izinPayload())->assertOk();
+
+        $this->actingAs($this->guruUser, 'sanctum')
+            ->getJson('/api/v1/notifikasi')
+            ->assertOk()
+            ->assertJsonPath('data.0.tipe', 'izin')
+            ->assertJsonPath('data.0.siswa_id', (string) $this->siswa->id);
     }
 
     public function test_profile_returns_classes_and_their_majors_from_database(): void
@@ -188,6 +243,11 @@ class SiswaIzinJurnalTest extends TestCase
             'penempatan_id' => $this->penempatan->id,
             'status' => 'menunggu',
         ]);
+        $this->assertDatabaseHas('notifikasi', [
+            'user_id' => $this->guruUser->id,
+            'tipe' => 'izin',
+            'tautan' => '/guru/siswa/'.$this->siswa->id,
+        ]);
         $this->assertDatabaseMissing('pengajuan_izin', [
             'penempatan_id' => $otherPlacement->id,
         ]);
@@ -226,6 +286,11 @@ class SiswaIzinJurnalTest extends TestCase
             'penempatan_id' => $this->penempatan->id,
             'status' => 'disetujui',
         ]);
+        $this->assertDatabaseHas('notifikasi', [
+            'user_id' => $this->guruUser->id,
+            'tipe' => 'jurnal',
+            'tautan' => '/guru/siswa/'.$this->siswa->id,
+        ]);
         $this->assertDatabaseMissing('jurnal', [
             'penempatan_id' => $otherPlacement->id,
         ]);
@@ -250,10 +315,12 @@ class SiswaIzinJurnalTest extends TestCase
 
     public function test_other_roles_and_password_change_required_are_denied(): void
     {
-        $this->siswaUser->role()->update(['nama' => 'guru']);
+        $siswaRoleId = (int) DB::table('roles')->where('nama', 'siswa')->value('id');
+        $guruRoleId = (int) DB::table('roles')->where('nama', 'guru')->value('id');
+        $this->siswaUser->forceFill(['role_id' => $guruRoleId])->save();
         $this->siswaUser->unsetRelation('role');
         $this->postJson('/api/v1/siswa/izin', $this->izinPayload())->assertForbidden();
-        $this->siswaUser->role()->update(['nama' => 'siswa']);
+        $this->siswaUser->forceFill(['role_id' => $siswaRoleId])->save();
         $this->siswaUser->unsetRelation('role');
 
         $this->siswaUser->forceFill(['wajib_ganti_password' => true])->save();
@@ -398,6 +465,7 @@ class SiswaIzinJurnalTest extends TestCase
     {
         return PenempatanPkl::query()->forceCreate([
             'siswa_id' => $siswa->id,
+            'guru_id' => $this->guruId,
             'tanggal_mulai' => now()->toDateString(),
             'tanggal_selesai' => now()->addDays(30)->toDateString(),
             'status' => $status,

@@ -269,6 +269,44 @@ class AdminStudentTeacherManagementTest extends TestCase
             ->assertJsonCount(0, 'data.users');
     }
 
+    public function test_student_list_shows_only_one_profile_per_normalized_name(): void
+    {
+        $admin = $this->createUser('admin', 'duplicate-name-list-admin');
+        $this->actingAs($admin, 'sanctum');
+
+        $firstDuplicate = $this->createStudentAccount('duplicate-name-one');
+        Siswa::query()->where('user_id', $firstDuplicate->id)->update([
+            'nama_lengkap' => 'Nama Duplikat',
+        ]);
+        $secondDuplicate = $this->createStudentAccount('duplicate-name-two');
+        Siswa::query()->where('user_id', $secondDuplicate->id)->update([
+            'nama_lengkap' => ' nama duplikat ',
+        ]);
+        $secondDuplicateProfileId = (int) Siswa::query()
+            ->where('user_id', $secondDuplicate->id)
+            ->value('id');
+        $this->createStudentAccount('distinct-name');
+
+        $this->getJson('/api/v1/admin/students')
+            ->assertOk()
+            ->assertJsonPath('data.pagination.total', 3)
+            ->assertJsonCount(3, 'data.users');
+        $this->getJson('/api/v1/admin/students?unique_names=1&per_page=1')
+            ->assertOk()
+            ->assertJsonPath('data.pagination.total', 2)
+            ->assertJsonPath('data.pagination.last_page', 2)
+            ->assertJsonCount(1, 'data.users');
+        $this->getJson('/api/v1/admin/students?unique_names=1&per_page=1&page=2')
+            ->assertOk()
+            ->assertJsonPath('data.users.0.profile_id', $secondDuplicateProfileId);
+
+        $this->getJson('/api/v1/admin/students?unique_names=1&search=duplikat')
+            ->assertOk()
+            ->assertJsonPath('data.pagination.total', 1)
+            ->assertJsonCount(1, 'data.users')
+            ->assertJsonPath('data.users.0.profile_id', $secondDuplicateProfileId);
+    }
+
     public function test_admin_must_provide_recovery_email_for_new_student_and_teacher_accounts(): void
     {
         $admin = $this->createUser('admin', 'account-email-required-admin');

@@ -20,6 +20,7 @@ class Notifikasi extends Model
         'tipe',
         'tautan',
         'dibaca_at',
+        'created_at',
     ];
 
     protected $casts = [

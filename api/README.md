@@ -38,6 +38,10 @@ Personal mode limits authorization to the Google account that created the projec
 
 The password-reset URLs in `.env` must also be reachable from the device opening the email. Private LAN IPs only work while that device is on the same network.
 
+## Guru In-App Notifications
+
+Student journal and leave submissions create notification records for the assigned Guru. The bell reads these records from the authenticated REST API; Firebase and a service-account key are not required for in-app notifications. A Guru must be logged in to view their notifications.
+
 Student and teacher accounts are created by an Admin; public self-registration and email-verification endpoints are disabled. Admins must provide a unique recovery email when creating an account. The initial password is temporary and the account requires a password change on first login. Password-reset emails are sent only for active accounts with eligible profiles.
 
 ## Admin User Management API

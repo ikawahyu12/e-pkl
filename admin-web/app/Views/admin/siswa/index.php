@@ -29,7 +29,7 @@ if (mb_strlen($searchTerm, 'UTF-8') > 100) {
 // ==========================================
 // 2. HITUNG TOTAL DATA
 // ==========================================
-$qTotal = mysqli_query($koneksi, "SELECT COUNT(*) AS total FROM siswa");
+$qTotal = mysqli_query($koneksi, "SELECT COUNT(DISTINCT LOWER(TRIM(nama_lengkap))) AS total FROM siswa");
 if (!$qTotal) {
     error_log('Admin Siswa total query failed: ' . mysqli_error($koneksi));
     http_response_code(500);
@@ -39,10 +39,15 @@ $totalSiswa = (int) mysqli_fetch_assoc($qTotal)['total'];
 
 $qStat = mysqli_query($koneksi, "
     SELECT 
-        SUM(CASE WHEN status_siswa = 'aktif' THEN 1 ELSE 0 END) AS aktif,
-        SUM(CASE WHEN status_siswa = 'lulus' THEN 1 ELSE 0 END) AS selesai,
-        SUM(CASE WHEN status_siswa = 'nonaktif' THEN 1 ELSE 0 END) AS nonaktif
-    FROM siswa
+        SUM(CASE WHEN s.status_siswa = 'aktif' THEN 1 ELSE 0 END) AS aktif,
+        SUM(CASE WHEN s.status_siswa = 'lulus' THEN 1 ELSE 0 END) AS selesai,
+        SUM(CASE WHEN s.status_siswa = 'nonaktif' THEN 1 ELSE 0 END) AS nonaktif
+    FROM siswa s
+    INNER JOIN (
+        SELECT MAX(id) AS id
+        FROM siswa
+        GROUP BY LOWER(TRIM(nama_lengkap))
+    ) unique_names ON unique_names.id = s.id
 ");
 if (!$qStat) {
     error_log('Admin Siswa statistics query failed: ' . mysqli_error($koneksi));
@@ -90,8 +95,13 @@ if ($searchTerm === '') {
                     LIMIT 1
                 ) AS nama_guru
             FROM siswa s
+            INNER JOIN (
+                SELECT MAX(id) AS id
+                FROM siswa
+                GROUP BY LOWER(TRIM(nama_lengkap))
+            ) unique_names ON unique_names.id = s.id
             LEFT JOIN kelas k ON k.id = s.kelas_id
-            ORDER BY s.nama_lengkap ASC
+            ORDER BY s.nama_lengkap ASC, s.id ASC
             LIMIT $limit OFFSET $offset";
 
     $result = mysqli_query($koneksi, $sql);
@@ -116,6 +126,7 @@ if ($searchTerm === '') {
             'search' => $searchTerm,
             'page' => $targetPage,
             'per_page' => $limit,
+            'unique_names' => 1,
         ]);
         $body = $response['body'] ?? null;
         if (
@@ -378,7 +389,7 @@ ob_start();
                 <thead>
                     <tr>
                         <th class="c-no" style="width:6%;">No</th>
-                        <th style="width:11%;">NIS</th>
+                        <th style="width:11%;">NISN</th>
                         <th style="width:15%;">Nama Siswa</th>
                         <th style="width:15%;">Kelas / Jurusan</th>
                         <th style="width:15%;">Instansi Penempatan</th>

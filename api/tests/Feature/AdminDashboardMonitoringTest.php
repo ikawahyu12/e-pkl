@@ -133,6 +133,31 @@ class AdminDashboardMonitoringTest extends TestCase
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
     }
 
+    public function test_monitoring_counts_and_shows_only_one_active_profile_per_name(): void
+    {
+        $this->createPlacement('Siswa Duplikat', '2001');
+        $this->createPlacement(' siswa duplikat ', '2002');
+
+        $this->actingAs($this->admin, 'sanctum')
+            ->getJson('/api/v1/admin/dashboard-monitoring')
+            ->assertOk()
+            ->assertJsonPath('data.statistics.total_siswa', 1)
+            ->assertJsonCount(1, 'data.rows');
+    }
+
+    public function test_dashboard_total_counts_active_student_master_profiles(): void
+    {
+        for ($number = 1; $number <= 80; $number++) {
+            $status = $number <= 2 ? 'nonaktif' : 'aktif';
+            $this->createStudent('Siswa '.$number, (string) $number, $status);
+        }
+
+        $this->actingAs($this->admin, 'sanctum')
+            ->getJson('/api/v1/admin/dashboard-monitoring')
+            ->assertOk()
+            ->assertJsonPath('data.statistics.total_siswa', 78);
+    }
+
     private function createStudent(
         string $name,
         string $nis,

@@ -91,7 +91,7 @@ class AdminTeacherController extends Controller
             $request->merge(['email' => mb_strtolower(trim($email))]);
         }
         $data = $request->validate([
-            'nama' => ['required', 'string', 'max:120'],
+            'nama_lengkap' => ['required', 'string', 'max:120'],
             'username' => ['required', 'string', 'max:30', Rule::unique('users', 'username'), Rule::unique('guru', 'nip')],
             'nip' => ['sometimes', 'nullable', 'string', 'max:30', Rule::unique('guru', 'nip')],
             'email' => ['required', 'email', 'max:150', Rule::unique('users', 'email')],
